@@ -4,3 +4,6 @@ robonux.exe
 target/
 bin/
 
+
+# Accidentally copied release binary (build with cargo instead)
+robonux/robonux
