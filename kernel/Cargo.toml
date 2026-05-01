@@ -1,0 +1,15 @@
+[workspace]
+resolver = "3"
+members = ["rk_boot_kernel"]
+
+[package]
+name = "rk_boot"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+ovmf-prebuilt = "0.2.4"
+
+[build-dependencies]
+rk_boot_kernel = { path = "rk_boot_kernel", artifact = "bin", target = "x86_64-unknown-none" }
+bootloader = "0.11.15"

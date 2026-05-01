@@ -1,0 +1,11 @@
+grace_ms: 5000
+tasks:
+  - name: lidar
+    cmd: ["bash", "-lc", "while true; do echo lidar tick $(date +%s); sleep 1; done"]
+    restart_policy: never
+  - name: localization
+    cmd: ["bash", "-lc", "while true; do echo localization tick $(date +%s); sleep 2; done"]
+    restart_policy: always
+    max_restarts: 3
+    restart_delay_ms: 500
+

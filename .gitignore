@@ -1,0 +1,6 @@
+.robonux/
+*.log
+robonux.exe
+target/
+bin/
+

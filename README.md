@@ -1,0 +1,149 @@
+# RoboNux (MVP)
+
+開発の優先順位・カーネル路線・やらないことは **`PLAN.md`** にまとめています。
+
+RoboNuxは、Linux上で「タスク」を管理単位として実行・停止・状態確認・ログ収集を行う、ロボティクス向けの軽量な実行基盤です。
+
+**「RoboNux OS」とは** — Linux **カーネルを置き換えるものではなく**、カーネルの上に載せる **ロボット向けの最小ユーザランド（ディストロ／イメージ）** を指す構想です。中核にはこの監督ランタイムを置き、ブート直後からセンサ・推論・通信などのプロセス群を安定して載せることを目的にします。個々のノード実装や ROS の代替そのものではありません。
+
+詳細な組み立て手順の入口は `/media/sasaki/aiueo/ai_coding_ws/RoboNux/contrib/robonux-os/README.md` にあります。
+
+## Build
+
+```bash
+cargo build --release --manifest-path robonux/Cargo.toml
+mkdir -p bin
+cp robonux/target/release/robonux ./bin/robonux
+```
+
+## Quickstart (MVP)
+
+```bash
+./bin/robonux init
+./bin/robonux start -d config.yaml
+```
+
+別端末で：
+
+```bash
+./bin/robonux status
+./bin/robonux status --json
+./bin/robonux logs lidar -n 200
+./bin/robonux task list
+./bin/robonux task stop --all
+./bin/robonux task start --all
+./bin/robonux task restart lidar
+./bin/robonux validate config.yaml
+./bin/robonux reload
+./bin/robonux reload --start-new
+./bin/robonux version
+./bin/robonux stop
+```
+
+## Config
+
+YAML/JSONのどちらも読み込みます。
+
+```yaml
+grace_ms: 5000
+tasks:
+  - name: lidar
+    cmd: ./lidar_driver
+  - name: localization
+    cmd: "./localizer --foo bar"
+```
+
+## Runtime directory
+
+カレントディレクトリ配下に`.robonux/`を作り、ソケット・PID・ログを保存します。
+
+## systemd で常駐させる例
+
+`start -d` は親プロセスがすぐ終わるため、`Type=simple` のユニットと相性が悪いです。**フォアグラウンドの `start` を systemd が抱える**形が分かりやすいです（バイナリの実装も `--cwd` の引き継ぎが明確）。
+
+`/etc/systemd/system/robonux.service` の例（パスは環境に合わせて変えてください）:
+
+```ini
+[Unit]
+Description=RoboNux supervisor
+After=network.target
+
+[Service]
+User=robonux
+Group=robonux
+WorkingDirectory=/srv/myproject
+ExecStart=/usr/local/bin/robonux start config.yaml
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+```
+
+前提:
+
+- `WorkingDirectory` をワークスペース（`.robonux/` を置くディレクトリ）にする。
+- `config.yaml` は **ワークスペース直下の相対パス**でも **絶対パス**でも可（監督側ではワークスペース根を基準に解決します）。
+- `User`/`Group` は、そのワークスペースとログ・PID・ソケットを書き込めるアカウントにする。
+
+有効化の例:
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now robonux.service
+```
+
+CLI から操作するときは **監督と同じユーザー**で叩くか、`sudo -u robonux ...` のようにユーザーを揃えます（下記「Unix ソケットと権限」）。
+
+## Unix ソケットと権限
+
+**確認済み事実（現行 MVP のコード）**
+
+- IPC 用 Unix ドメインソケットのパスは **`<workspace>/.robonux/robonux.sock`** です（`/media/sasaki/aiueo/ai_coding_ws/RoboNux/robonux/src/runtime.rs` の `Paths::default_in` がこのパスを組み立てています）。
+- ソケットは `UnixListener::bind` で作るだけで、**bind 後の `chmod` は実装していません**（`/media/sasaki/aiueo/ai_coding_ws/RoboNux/robonux/src/ipc.rs`）。そのため実効モードは **プロセスの umask** と OS の既定に依存します。
+- 典型的には、**監督プロセスを実行しているユーザー**がソケットの所有者になり、別ユーザーから `status` / `stop` などを叩くと **接続に失敗**します（環境によってエラー文言は異なります）。
+
+**運用上の推奨**
+
+- もっとも単純なのは、**監督と CLI を同一ユーザー**にすることです。
+- systemd で `User=` を切る場合、そのユーザーで `init` / `start` / `stop` を揃えるか、`sudo -u <user> /path/to/robonux ...` で統一します。
+- **複数ユーザーから同じソケットを共有したい**場合は、専用 Unix グループ、`UMask=`（`systemd.exec(5)`）、`.robonux` ディレクトリのグループ所有関係などを組み合わせる必要があります。現状バイナリ側でソケットモードを固定していないため、要件を決めたうえで **umask / ディレクトリ ACL / 将来の明示 chmod 機能**のいずれかで揃えるのが安全です（ここから先は環境ポリシー依存のため、リポジトリ単体では断定しません）。
+
+## Notes
+
+- `start -d`はバックグラウンド常駐（デーモン）で監督プロセスを起動します。`status/stop`はUnixソケット経由で動作します。
+- `grace_ms`は停止時の猶予時間（SIGTERM→待機→SIGKILL）です。
+- `status`は**設定上の全タスク**を表示します（監督が落ちていても`.robonux/run/config.path`から設定を再読込して表示）。
+- 監督プロセスは`.robonux/run/supervisor.json`にPIDを保存します。ソケットが消えても`stop`はこれを使って停止を試みます。
+- 既に監督が動いている状態で`start`すると失敗します（二重起動防止）。
+- 監督イベントログは`.robonux/logs/supervisor.log`に出ます（start/stop/restart/exit/restart scheduled 等）。
+- `.robonux/logs/supervisor.log`はJSON Lines（1行=1JSON）です。`./bin/robonux logs supervisor`で末尾確認できます。
+- `./bin/robonux events`でJSONLをフィルタできます（例：`--task lidar` / `--event ipc_task_restart` / `--since 10m`）。
+- どのディレクトリからでも操作したい場合は `--cwd <workspace>` を付けます（例：`./bin/robonux --cwd /path/to/proj status`）。`start -d` も同様に、常駐プロセス側へ `--cwd` が引き継がれます。
+- `./bin/robonux validate --strict config.yaml` は警告相当（実行ファイル不在など）もエラーにします。
+
+## Reload (hot reload)
+
+監督を落とさずに、`.robonux/run/config.path` が指す設定ファイルを読み直して反映します。
+
+- **削除されたタスク**は停止します
+- **定義が変わったタスク**は、**稼働中なら**再起動します（停止中のままなら自動起動しません）
+- **追加されたタスク**は、通常の `reload` では**自動起動しません**（後から `reload --start-new` で起動できます）
+- `reload --start-new` は「前回の `reload`（`--start-new` なし）で追加され、まだ起動していないタスク」も起動対象にします
+- 反映内容は `.robonux/logs/supervisor.log` の `ipc_reload` / `ipc_reload_done` で追えます（`ipc_reload_done` に `added_tasks` / `pending_start_new_len` などが出ます）
+
+## Restart policy (minimal)
+
+タスク単位で最小の自動復帰ができます（決定論寄り：固定回数・固定間隔）。
+
+```yaml
+tasks:
+  - name: flakey
+    cmd: ["bash", "-lc", "echo flakey start; exit 1"]
+    restart_policy: on-failure # never | on-failure | always
+    max_restarts: 2
+    restart_delay_ms: 200
+```
+
+`on-failure` / `always` を使う場合は `max_restarts` は **1以上** が必要です（上限付きの再起動）。
+
