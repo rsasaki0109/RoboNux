@@ -28,7 +28,7 @@
   #prompt-line { display: flex; }
   #prompt-line .ps { color: var(--ok); white-space: pre; }
   #cmd { flex: 1; background: transparent; border: 0; outline: 0; color: var(--fg); font: inherit; padding: 0; }
-  .right { display: grid; grid-template-rows: auto auto minmax(0, 1fr); gap: 12px; min-height: 0; }
+  .right { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 12px; min-height: 0; }
   #arena { width: 100%; aspect-ratio: 16 / 10; display: block; background: #0a0e14; cursor: crosshair; }
   #hud { display: flex; gap: 14px; padding: 6px 10px; font-size: 12px; color: var(--dim); border-top: 1px solid var(--line); flex-wrap: wrap; }
   #hud b { color: var(--fg); font-weight: 600; }
@@ -36,13 +36,18 @@
   td, th { padding: 5px 8px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
   th { color: var(--dim); font-weight: 500; }
   .st { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
-  .running { background: var(--ok); } .stopped { background: var(--dim); } .exited { background: var(--err); } .restarting { background: var(--warn); }
+  .running { background: var(--ok); } .stopped { background: var(--dim); } .exited { background: var(--err); } .restarting { background: var(--warn); } .stale { background: var(--warn); } .held { background: var(--mag); }
+  #cmppane { padding: 10px; overflow: auto; flex: 1; font-size: 12px; }
+  #cmppane p { margin: 0 0 8px; color: var(--dim); }
+  #cmppane p b { color: var(--fg); }
+  #cmppane .note { border-left: 2px solid var(--warn); padding-left: 8px; }
+  .good { color: var(--ok); } .bad { color: var(--err); }
   button { background: #21262d; color: var(--fg); border: 1px solid var(--line); border-radius: 5px; font: inherit; font-size: 11px; padding: 2px 7px; cursor: pointer; }
   button:hover { border-color: var(--acc); }
   button.danger:hover { border-color: var(--err); }
   textarea { flex: 1; min-height: 140px; resize: none; background: #0a0e14; color: var(--fg); border: 0; padding: 10px; font: inherit; font-size: 12px; outline: 0; }
   .tabs button.on { border-color: var(--acc); color: var(--acc); }
-  #taskpane, #cfgpane { display: flex; flex-direction: column; min-height: 0; flex: 1; overflow: auto; }
+  #taskpane, #cfgpane, #cmppane { display: flex; flex-direction: column; min-height: 0; flex: 1; overflow: auto; }
 </style>
 </head>
 <body>
@@ -53,7 +58,7 @@
 </header>
 <main>
   <section class="card">
-    <h2>terminal — robonux@sim<span class="sp"></span><button id="quick">▶ init + start</button><button id="tour-btn">tour</button><button data-q="help">help</button></h2>
+    <h2>terminal — robonux@sim<span class="sp"></span><button id="quick">▶ init + start</button><button id="cmp-btn">⚖ 比較</button><button id="tour-btn">tour</button><button data-q="help">help</button></h2>
     <div id="term"><div id="out"></div><div id="prompt-line"><span class="ps">robonux@sim:~/ws$ </span><input id="cmd" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="command"></div></div>
   </section>
   <section class="right">
@@ -63,10 +68,18 @@
       <div id="hud"></div>
     </div>
     <div class="card" style="min-height:0">
-      <h2 class="tabs"><button id="tab-tasks" class="on">tasks</button><button id="tab-cfg">config.yaml</button><span class="sp"></span><span id="sup-state"></span></h2>
-      <div id="taskpane"><table><thead><tr><th>task</th><th>status</th><th>pid</th><th>restarts</th><th>policy</th><th></th></tr></thead><tbody id="tasks"></tbody></table></div>
+      <h2 class="tabs"><button id="tab-tasks" class="on">tasks</button><button id="tab-cfg">config.yaml</button><button id="tab-cmp">比較シナリオ</button><span class="sp"></span><span id="sup-state"></span></h2>
+      <div id="taskpane"><table><thead><tr><th>task</th><th>status</th><th>pid</th><th>restarts</th><th>policy</th><th>requires</th><th></th></tr></thead><tbody id="tasks"></tbody></table></div>
       <div id="cfgpane" style="display:none"><textarea id="cfg" spellcheck="false"></textarea>
         <h2 style="border-top:1px solid var(--line)"><button id="save-cfg">save</button><button id="reload-cfg">save + reload --start-new</button><span class="sp"></span><span>known tasks: lidar / localization / planner / motor</span></h2></div>
+      <div id="cmppane" style="display:none">
+        <p><b>シナリオ:</b> 走行中に lidar ドライバが<b>ハング</b>（プロセスは生きているがスキャンが止まる）。その直後に<b>人が進路に入る</b>。</p>
+        <p><b>baseline</b> = プロセスの生死だけを見る監視（ROS 2 launch の <code>respawn</code> などに相当）。lidar は <code>running</code> のままなので何も起きない。<br>
+        <b>RoboNux</b> = <code>heartbeat_ms</code> でデータ停止を検知 → <code>requires</code> で motor を <code>safe_stop</code>（プロセスは生かしたまま速度0）→ <code>on_stall: restart</code> で lidar を再起動 → 復帰したら自動で再開。</p>
+        <p><button data-s="baseline">▶ baseline で実行</button> <button data-s="robonux">▶ RoboNux で実行</button> <button data-s="both">▶ 両方続けて実行</button> &nbsp; 監視モード: <b id="mode-label"></b> <button id="mode-toggle">切替</button></p>
+        <table><thead><tr><th>mode</th><th>ハング中の lidar status</th><th>motor 停止まで</th><th>人との衝突</th><th>壁との衝突</th><th>lidar なしで走った距離</th></tr></thead><tbody id="cmp-rows"><tr><td colspan="6" style="color:var(--dim)">(まだ実行していません)</td></tr></tbody></table>
+        <p class="note" style="margin-top:10px">⚠ RoboNux 側の <code>requires</code> / <code>heartbeat_ms</code> / <code>on_requires_lost</code> / <code>on_stall</code> は<b>提案仕様</b>のデモで、現行の <code>robonux</code> バイナリには未実装です。systemd でも <code>WatchdogSec=</code>（アプリ側の sd_notify 実装が必要）と <code>BindsTo=</code> を組み合わせれば近いことはできますが、依存先はプロセスごと停止になります。この案の違いは、プロセスを生かしたまま出力だけ止める <code>safe_stop</code> と、復帰時の自動再開を config の数行で書ける点です。</p>
+      </div>
     </div>
   </section>
 </main>
@@ -81,20 +94,26 @@ tasks:
     cmd: ["./lidar_driver", "--hz", "10"]
     restart_policy: on-failure
     max_restarts: 3
-    restart_delay_ms: 500
+    restart_delay_ms: 1000
+    heartbeat_ms: 300          # (提案) データが 300ms 途絶えたら stale
+    on_stall: restart          # (提案) stale になったら再起動
   - name: localization
     cmd: "./localizer --map arena.pgm"
     restart_policy: always
     max_restarts: 3
     restart_delay_ms: 500
+    requires: [lidar]          # (提案) lidar が健全なときだけ動く
   - name: planner
     cmd: "./planner"
     restart_policy: on-failure
     max_restarts: 2
     restart_delay_ms: 1000
+    requires: [localization]
   - name: motor
     cmd: "./motor_ctrl --port /dev/ttyACM0"
     restart_policy: never
+    requires: [lidar, localization]
+    on_requires_lost: safe_stop  # (提案) プロセスは生かしたまま速度0
 `;
 
 const fs = { initialized: false, files: {} };   // path -> text
@@ -108,7 +127,12 @@ function parseConfig(text) {
   let inTasks = false, cur = null;
   const scalar = (v) => {
     v = v.trim();
-    if (v.startsWith("[")) return JSON.parse(v);
+    if (v.startsWith("[")) {
+      try { return JSON.parse(v); } catch (_) {
+        if (!v.endsWith("]")) throw new Error("unterminated list");
+        return v.slice(1, -1).split(",").map((x) => x.trim().replace(/^["']|["']$/g, "")).filter(Boolean);
+      }
+    }
     if (/^".*"$/.test(v) || /^'.*'$/.test(v)) return v.slice(1, -1);
     if (/^-?\d+$/.test(v)) return parseInt(v, 10);
     return v;
@@ -151,15 +175,36 @@ function validateConfig(cfg) {
       if ((p === "on-failure" || p === "always") && !(t.max_restarts > 0))
         throw new Error(`tasks[${i}].max_restarts must be > 0 when restart_policy is '${p}'`);
     }
+    if (t.requires !== undefined && !Array.isArray(t.requires)) throw new Error(`tasks[${i}].requires must be a list`);
+    if (t.on_requires_lost !== undefined && !["safe_stop", "stop"].includes(t.on_requires_lost))
+      throw new Error(`tasks[${i}].on_requires_lost must be 'safe_stop' or 'stop'`);
+    if (t.heartbeat_ms !== undefined && !(Number.isInteger(t.heartbeat_ms) && t.heartbeat_ms > 0))
+      throw new Error(`tasks[${i}].heartbeat_ms must be a positive integer`);
+    if (t.on_stall !== undefined) {
+      if (!["restart", "none"].includes(t.on_stall)) throw new Error(`tasks[${i}].on_stall must be 'restart' or 'none'`);
+      if (t.on_stall === "restart" && t.heartbeat_ms === undefined) throw new Error(`tasks[${i}].on_stall requires heartbeat_ms`);
+    }
     if (!KNOWN[t.name]) warnings.push(`warning: tasks[${i}] '${t.name}' is not a known simulated driver; it will only print log ticks`);
   });
+  const byName = new Map(cfg.tasks.map((t) => [t.name, t]));
+  cfg.tasks.forEach((t, i) => (t.requires || []).forEach((r) => {
+    if (!byName.has(r)) throw new Error(`tasks[${i}].requires: unknown task '${r}'`);
+    if (r === t.name) throw new Error(`tasks[${i}].requires: '${r}' requires itself`);
+  }));
+  const state = new Map();   // dependency cycle check
+  const visit = (n, trail) => {
+    if (state.get(n) === 2) return;
+    if (state.get(n) === 1) throw new Error(`requires cycle: ${[...trail, n].join(" -> ")}`);
+    state.set(n, 1); (byName.get(n).requires || []).forEach((r) => visit(r, [...trail, n])); state.set(n, 2);
+  };
+  cfg.tasks.forEach((t) => visit(t.name, []));
   return warnings;
 }
 
 // ---------------------------------------------------------------------------
 // Supervisor simulation
 // ---------------------------------------------------------------------------
-const sup = { running: false, pid: 0, startedAt: null, configPath: null, tasks: new Map(), events: [] };
+const sup = { running: false, pid: 0, startedAt: null, configPath: null, tasks: new Map(), events: [], mode: "robonux" };
 const KNOWN = {
   lidar:        { every: 1000, msg: () => `lidar tick ${now()} scan=360 min_range=${robot.minRange.toFixed(2)}m` },
   localization: { every: 2000, msg: () => `localization tick ${now()} pose=(${robot.est.x.toFixed(2)}, ${robot.est.y.toFixed(2)}, ${(robot.est.th * 180 / Math.PI).toFixed(0)}deg) cov=${robot.cov.toFixed(3)}` },
@@ -177,7 +222,8 @@ function emit(event, task, extra = {}) {
 function tlog(t, line) { t.log.push(line); if (t.log.length > 1000) t.log.shift(); }
 
 function makeTask(def) {
-  return { def, name: def.name, status: "stopped", pid: 0, restarts: 0, log: [], timer: null, restartTimer: null, startedAt: null };
+  return { def, name: def.name, status: "stopped", pid: 0, restarts: 0, log: [], timer: null, restartTimer: null, startedAt: null,
+    stalled: false, staleFlag: false, held: false, lastBeat: 0 };
 }
 function policy(t) { return String(t.def.restart_policy || "never").toLowerCase(); }
 
@@ -185,11 +231,12 @@ function startTask(t) {
   if (t.status === "running") return false;
   clearTimeout(t.restartTimer); t.restartTimer = null;
   t.status = "running"; t.pid = nextPid++; t.startedAt = iso();
+  t.stalled = false; t.staleFlag = false; t.lastBeat = performance.now();
   tlog(t, `[robonux] spawned pid=${t.pid} cmd=${JSON.stringify(cmdArgs(t.def.cmd))}`);
   emit("task_started", t.name, { pid: t.pid });
   const k = KNOWN[t.name];
   const every = k ? k.every : 1000;
-  t.timer = setInterval(() => tlog(t, k ? k.msg() : `${t.name} tick ${now()}`), every);
+  t.timer = setInterval(() => { if (!t.stalled) tlog(t, t.held ? `${t.name}: holding (safe_stop) — waiting for ${(t.def.requires || []).join(", ")}` : (k ? k.msg() : `${t.name} tick ${now()}`)); }, every);
   return true;
 }
 function stopTask(t, reason = "stopped") {
@@ -224,6 +271,70 @@ function exitTask(t, code, why) {
   return true;
 }
 
+// ---- proposed spec: health (heartbeat), requires, safe_stop, on_stall -----------------
+const isRobonux = () => sup.mode === "robonux";
+function healthy(name) {
+  const t = sup.tasks.get(name);
+  if (!t || t.status !== "running" || t.held) return false;
+  const hb = t.def.heartbeat_ms;
+  return !hb || performance.now() - t.lastBeat <= hb;
+}
+// what the task actually does to the robot: a hung process produces nothing, a held one is gated
+function active(name) { const t = sup.tasks.get(name); return !!(sup.running && t && t.status === "running" && !t.stalled && !t.held); }
+function dispStatus(t) {
+  const s = t.status === "restarting" ? "exited" : t.status;
+  if (!isRobonux()) return s;
+  if (t.held) return "held";
+  if (t.status === "restarting") return "restarting";
+  if (t.staleFlag) return "stale";
+  return s;
+}
+function supervise() {
+  if (!sup.running || !isRobonux()) return;
+  const nowMs = performance.now();
+  for (const t of sup.tasks.values()) {
+    const hb = t.def.heartbeat_ms;
+    if (!hb || t.status !== "running" || t.staleFlag || nowMs - t.lastBeat <= hb) continue;
+    t.staleFlag = true;
+    const silent = Math.round(nowMs - t.lastBeat);
+    tlog(t, `[robonux] no heartbeat for ${silent}ms (heartbeat_ms=${hb}) -> stale`);
+    emit("task_stale", t.name, { pid: t.pid, silent_ms: silent, heartbeat_ms: hb });
+    if (t.def.on_stall === "restart") {
+      const max = t.def.max_restarts || 0, delay = t.def.restart_delay_ms || 0;
+      if (t.restarts >= max) { emit("task_restart_exhausted", t.name, { max_restarts: max }); continue; }
+      t.restarts++;
+      stopTask(t, "stall detected");
+      t.status = "restarting";
+      emit("task_restart_scheduled", t.name, { attempt: t.restarts, max_restarts: max, delay_ms: delay, reason: "stall" });
+      t.restartTimer = setTimeout(() => { t.status = "exited"; startTask(t); emit("task_restarted", t.name, { attempt: t.restarts }); }, delay);
+    }
+  }
+  for (const t of sup.tasks.values()) {
+    const req = t.def.requires || [];
+    if (!req.length) continue;
+    const missing = req.filter((r) => !healthy(r));
+    const action = t.def.on_requires_lost || "safe_stop";
+    if (missing.length && !t.held && t.status === "running") {
+      t.held = true;
+      tlog(t, `[robonux] requires lost: ${missing.join(", ")} -> ${action}`);
+      emit("requires_lost", t.name, { missing, action });
+      if (action === "stop") { stopTask(t, "requires lost"); }
+      if (t.name === "motor" && scen.active && scen.stallAt && !scen.holdAt) scen.holdAt = nowMs;
+    } else if (!missing.length && t.held) {
+      t.held = false;
+      if (t.status !== "running") startTask(t);
+      tlog(t, `[robonux] requires restored -> resume`);
+      emit("requires_restored", t.name, {});
+    }
+  }
+}
+function setMode(m) {
+  sup.mode = m;
+  if (m === "baseline") for (const t of sup.tasks.values()) { if (t.held) { t.held = false; if (t.status !== "running" && sup.running) startTask(t); } t.staleFlag = false; }
+  document.getElementById("mode-label").textContent = m === "robonux" ? "RoboNux (提案仕様)" : "baseline (プロセス監視のみ)";
+  emit("mode_changed", null, { mode: m });
+}
+
 function loadTasks(cfg) {
   sup.tasks = new Map(cfg.tasks.map((d) => [d.name, makeTask(d)]));
 }
@@ -243,7 +354,7 @@ function print(text = "", cls = "") {
 const history = []; let hIdx = 0;
 
 function statusLines(list) {
-  return list.map((t) => `${t.name}\t${t.status === "restarting" ? "exited" : t.status}\tpid=${t.pid}\tlog=.robonux/logs/${t.name}.log`);
+  return list.map((t) => `${t.name}\t${dispStatus(t)}\tpid=${t.pid}\tlog=.robonux/logs/${t.name}.log`);
 }
 
 const HELP = `RoboNux playground — 使えるコマンド:
@@ -262,6 +373,9 @@ const HELP = `RoboNux playground — 使えるコマンド:
 
   遊び用 (シミュレータ専用):
   fault <task> [code]              タスクをクラッシュさせる (restart_policy を観察)
+  stall <task>                     タスクをハングさせる (プロセスは生きたまま出力停止)
+  mode robonux|baseline            監視モード切替 (提案仕様 / プロセス監視のみ)
+  compare [baseline|robonux]       比較シナリオを実行
   goal <x> <y>                     ゴール設定 (arena クリックでも可)
   cat config.yaml / ls / clear / help / tour
 
@@ -321,7 +435,7 @@ const robonux = {
     const json = flag(args, "--json");
     const list = [...sup.tasks.values()];
     if (!list.length) return print(json ? "[]" : "(no tasks found)");
-    if (json) return print(JSON.stringify(list.map((t) => ({ name: t.name, status: t.status === "restarting" ? "exited" : t.status, pid: t.pid || null, log_path: `.robonux/logs/${t.name}.log` })), null, 2));
+    if (json) return print(JSON.stringify(list.map((t) => ({ name: t.name, status: dispStatus(t), pid: t.pid || null, log_path: `.robonux/logs/${t.name}.log` })), null, 2));
     statusLines(list).forEach((l) => print(l));
   },
   task(args) {
@@ -405,6 +519,23 @@ function run(line) {
       if (!exitTask(t, code, code ? "panicked: simulated fault injected" : "finished")) throw new Error(`${t.name} is not running`);
       return print(`💥 ${t.name} exited (code ${code}); restart_policy=${policy(t)}`, "warn");
     }
+    case "stall": {
+      needSup();
+      const t = getTask(args[0] || "");
+      if (t.status !== "running" || t.stalled) throw new Error(`${t.name} is not running (or already hung)`);
+      t.stalled = true;
+      emit("fault_injected", t.name, { kind: "stall" });
+      return print(`🧊 ${t.name} hung: process alive (pid=${t.pid}) but producing no data`, "warn");
+    }
+    case "mode": {
+      if (!["robonux", "baseline"].includes(args[0])) throw new Error("usage: mode robonux|baseline");
+      setMode(args[0]); return print(`ok: supervisor mode = ${args[0]}`, "ok");
+    }
+    case "compare": {
+      const m = args[0] || "both";
+      if (!["baseline", "robonux", "both"].includes(m)) throw new Error("usage: compare [baseline|robonux|both]");
+      showTab("cmp"); runScenario(m); return;
+    }
     case "goal": {
       const x = parseFloat(args[0]), y = parseFloat(args[1]);
       if (isNaN(x) || isNaN(y)) throw new Error("usage: goal <x> <y>  (0..16, 0..10)");
@@ -431,7 +562,7 @@ input.addEventListener("keydown", (e) => {
   else if (e.key === "ArrowDown") { hIdx = Math.min(history.length, hIdx + 1); input.value = history[hIdx] || ""; e.preventDefault(); }
   else if (e.key === "Tab") {
     e.preventDefault();
-    const words = ["robonux", "init", "start", "-d", "config.yaml", "status", "task", "list", "stop", "restart", "logs", "events", "validate", "reload", "--start-new", "--all", "fault", "goal", "help", "clear", "tour", ...sup.tasks.keys()];
+    const words = ["robonux", "init", "start", "-d", "config.yaml", "status", "task", "list", "stop", "restart", "logs", "events", "validate", "reload", "--start-new", "--all", "fault", "stall", "mode", "baseline", "compare", "goal", "help", "clear", "tour", ...sup.tasks.keys()];
     const parts = input.value.split(" "), last = parts.pop();
     const m = words.filter((w) => w.startsWith(last));
     if (m.length === 1) { parts.push(m[0]); input.value = parts.join(" ") + " "; }
@@ -465,13 +596,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const tbody = document.getElementById("tasks"), supState = document.getElementById("sup-state");
 function renderTasks() {
   supState.innerHTML = sup.running ? `<span class="st running"></span>supervisor pid=${sup.pid}` : `<span class="st stopped"></span>supervisor stopped`;
-  if (!sup.tasks.size) { tbody.innerHTML = `<tr><td colspan="6" style="color:var(--dim)">(no tasks) — terminal で <b>robonux init</b> → <b>robonux start -d config.yaml</b>, または <b>tour</b></td></tr>`; return; }
+  if (!sup.tasks.size) { tbody.innerHTML = `<tr><td colspan="7" style="color:var(--dim)">(no tasks) — terminal で <b>robonux init</b> → <b>robonux start -d config.yaml</b>, または <b>tour</b></td></tr>`; return; }
   const rows = [...sup.tasks.values()].map((t) => {
     const p = policy(t);
     const ctl = !sup.running ? "" : t.status === "running"
-      ? `<button data-c="robonux task stop ${t.name}">stop</button> <button data-c="robonux task restart ${t.name}">restart</button> <button class="danger" data-c="fault ${t.name}">crash</button>`
-      : `<button data-c="robonux task start ${t.name}">start</button>`;
-    return `<tr><td>${esc(t.name)}</td><td><span class="st ${t.status}"></span>${t.status}</td><td>${t.pid || "-"}</td><td>${t.restarts}/${t.def.max_restarts || 0}</td><td>${esc(p)}</td><td>${ctl}</td></tr>`;
+      ? `<button data-c="robonux task stop ${t.name}">stop</button> <button data-c="robonux task restart ${t.name}">restart</button> <button class="danger" data-c="fault ${t.name}">crash</button>${t.stalled ? "" : ` <button class="danger" data-c="stall ${t.name}">hang</button>`}`
+      : t.status === "restarting" || t.held ? "" : `<button data-c="robonux task start ${t.name}">start</button>`;
+    const ds = dispStatus(t);
+    return `<tr><td>${esc(t.name)}</td><td><span class="st ${ds}"></span>${ds}</td><td>${t.pid || "-"}</td><td>${t.restarts}/${t.def.max_restarts || 0}</td><td>${esc(p)}</td><td>${esc((t.def.requires || []).join(", ") || "-")}</td><td>${ctl}</td></tr>`;
   });
   const html = rows.join("");
   if (tbody.innerHTML !== html) tbody.innerHTML = html;
@@ -482,9 +614,55 @@ const cfgEl = document.getElementById("cfg");
 function syncCfgEditor() { cfgEl.value = fs.files["config.yaml"] ?? "# robonux init で config.yaml が作られます\n"; }
 document.getElementById("save-cfg").onclick = () => { fs.files["config.yaml"] = cfgEl.value; exec("robonux validate config.yaml"); };
 document.getElementById("reload-cfg").onclick = () => { fs.files["config.yaml"] = cfgEl.value; exec("robonux reload --start-new"); };
-const tabT = document.getElementById("tab-tasks"), tabC = document.getElementById("tab-cfg");
-tabT.onclick = () => { tabT.classList.add("on"); tabC.classList.remove("on"); taskpane.style.display = ""; cfgpane.style.display = "none"; };
-tabC.onclick = () => { tabC.classList.add("on"); tabT.classList.remove("on"); taskpane.style.display = "none"; cfgpane.style.display = ""; syncCfgEditor(); };
+const TABS = { tasks: "taskpane", cfg: "cfgpane", cmp: "cmppane" };
+function showTab(k) {
+  for (const [n, pane] of Object.entries(TABS)) {
+    document.getElementById("tab-" + n).classList.toggle("on", n === k);
+    document.getElementById(pane).style.display = n === k ? "" : "none";
+  }
+  if (k === "cfg") syncCfgEditor();
+}
+for (const n of Object.keys(TABS)) document.getElementById("tab-" + n).onclick = () => showTab(n);
+document.getElementById("mode-toggle").onclick = () => exec(`mode ${isRobonux() ? "baseline" : "robonux"}`);
+document.getElementById("cmppane").addEventListener("click", (e) => { const m = e.target.dataset && e.target.dataset.s; if (m && !scen.active) exec(`compare ${m}`); });
+document.getElementById("cmp-btn").onclick = () => { showTab("cmp"); };
+
+// ---- comparison scenario --------------------------------------------------------------
+const scen = { active: false, stallAt: 0, holdAt: 0, lidarStatus: "", results: [] };
+async function runScenario(which) {
+  if (scen.active) return print("scenario already running", "warn");
+  const modes = which === "both" ? ["baseline", "robonux"] : [which];
+  input.disabled = true;
+  for (const m of modes) await scenarioOnce(m);
+  input.disabled = false; input.focus();
+}
+async function scenarioOnce(mode) {
+  scen.active = true; scen.stallAt = 0; scen.holdAt = 0; scen.lidarStatus = "";
+  print(`\n=== 比較シナリオ [${mode}]: 走行中に lidar がハング → 人が進路に入る ===`, "mag");
+  fs.files["config.yaml"] = DEFAULT_CONFIG; fs.initialized = true; syncCfgEditor();
+  if (sup.running) exec("robonux stop");
+  exec(`mode ${mode}`);
+  resetRobot(); peds.length = 0; robot.bumps = 0; robot.pedHits = 0; robot.blind = 0;
+  exec("robonux start -d config.yaml");
+  exec("goal 14.5 8.5");
+  await sleep(2600);
+  exec("stall lidar"); scen.stallAt = performance.now();
+  await sleep(400); spawnPedestrian();
+  await sleep(350);
+  const lt = sup.tasks.get("lidar"); scen.lidarStatus = lt ? dispStatus(lt) : "?";
+  exec("robonux status");
+  await sleep(6500);
+  const r = { mode, lidar: scen.lidarStatus, hold: scen.holdAt ? (scen.holdAt - scen.stallAt) / 1000 : null, ped: robot.pedHits, wall: robot.bumps, blind: robot.blind };
+  scen.results.push(r); renderCompare();
+  print(`結果 [${mode}]: lidar status=${r.lidar} / motor 停止まで ${r.hold === null ? "止まらない" : r.hold.toFixed(2) + "s"} / 人との衝突 ${r.ped} / 壁 ${r.wall} / lidar なし走行 ${r.blind.toFixed(2)}m`, r.ped || r.wall ? "err" : "ok");
+  scen.active = false;
+}
+function renderCompare() {
+  const rows = scen.results.slice(-6).map((r) => `<tr><td><b>${r.mode}</b></td><td>${r.lidar === "running" ? `<span class="bad">running（異常に気づかない）</span>` : `<span class="good">${r.lidar}</span>`}</td>` +
+    `<td>${r.hold === null ? `<span class="bad">止まらない</span>` : `<span class="good">${r.hold.toFixed(2)} s</span>`}</td>` +
+    `<td class="${r.ped ? "bad" : "good"}">${r.ped}</td><td class="${r.wall ? "bad" : "good"}">${r.wall}</td><td class="${r.blind > 0.5 ? "bad" : "good"}">${r.blind.toFixed(2)} m</td></tr>`);
+  document.getElementById("cmp-rows").innerHTML = rows.join("");
+}
 
 // ---------------------------------------------------------------------------
 // Robot arena (world: 16m x 10m)
@@ -495,13 +673,58 @@ const obstacles = [
   { x: 4, y: 2.5, w: 1.2, h: 3.5 }, { x: 8, y: 0, w: 0.6, h: 4 }, { x: 8, y: 6.5, w: 0.6, h: 3.5 },
   { x: 11, y: 3.5, w: 2.4, h: 1 }, { x: 2, y: 7.5, w: 3, h: 0.6 }, { x: 13, y: 7, w: 1, h: 1 },
 ];
-const robot = { x: 1.5, y: 1.5, th: 0, v: 0, w: 0, r: 0.3, est: { x: 1.5, y: 1.5, th: 0 }, cov: 0.01, minRange: 0, bumps: 0, goals: 0, odo: 0, scan: [] };
+const robot = { x: 1.5, y: 1.5, th: 0, v: 0, w: 0, r: 0.3, est: { x: 1.5, y: 1.5, th: 0 }, cov: 0.01, minRange: 0, bumps: 0, goals: 0, odo: 0,
+  scan: [], scanAge: 99, pedHits: 0, blind: 0, bumpCd: 0 };
+const peds = [];   // people that are NOT on the map: only a (fresh) lidar can see them
+const PED_R = 0.25;
+function spawnPedestrian() {
+  // stand on the planned path ~1.7m ahead of the robot, walking in from the side
+  let tgt = null;
+  if (path && path.length) {
+    let acc = 0, prev = { x: robot.x, y: robot.y };
+    for (const q of path) { acc += dist(prev, q); prev = q; if (acc >= 1.7) { tgt = q; break; } }
+    tgt = tgt || path[path.length - 1];
+  } else tgt = { x: robot.x + Math.cos(robot.th) * 1.7, y: robot.y + Math.sin(robot.th) * 1.7 };
+  const hd = Math.atan2(tgt.y - robot.y, tgt.x - robot.x);
+  let start = null;
+  for (const sgn of [1, -1]) {
+    const c = { x: tgt.x + Math.cos(hd + sgn * Math.PI / 2) * 1.4, y: tgt.y + Math.sin(hd + sgn * Math.PI / 2) * 1.4 };
+    if (!inObstacle(c.x, c.y, PED_R, false)) { start = c; break; }
+  }
+  start = start || { x: tgt.x, y: tgt.y };
+  peds.push({ x: start.x, y: start.y, tx: tgt.x, ty: tgt.y, hx: start.x, hy: start.y, phase: "in", wait: 3.5, hit: false, flash: 0 });
+  emit("person_entered", null, { x: +tgt.x.toFixed(2), y: +tgt.y.toFixed(2) });
+}
+function stepPeds(dt) {
+  for (let i = peds.length - 1; i >= 0; i--) {
+    const p = peds[i], sp = 2.0 * dt;
+    p.flash = Math.max(0, p.flash - dt);
+    const goTo = (x, y) => { const d = Math.hypot(x - p.x, y - p.y); if (d <= sp) { p.x = x; p.y = y; return true; } p.x += (x - p.x) / d * sp; p.y += (y - p.y) / d * sp; return false; };
+    if (p.phase === "in") { if (goTo(p.tx, p.ty)) p.phase = "wait"; }
+    else if (p.phase === "wait") { if ((p.wait -= dt) <= 0) p.phase = "out"; }
+    else if (goTo(p.hx, p.hy)) peds.splice(i, 1);
+  }
+}
 let goal = null, flash = 0, path = null, replanIn = 0;
 // occupancy grid for the planner (0.2m cells, inflated by robot radius + margin)
 const RES = 0.2, GW = Math.round(W / RES), GH = Math.round(H / RES);
 const grid = new Uint8Array(GW * GH);
-function buildGrid() { for (let j = 0; j < GH; j++) for (let i = 0; i < GW; i++) grid[j * GW + i] = inObstacle((i + 0.5) * RES, (j + 0.5) * RES, robot.r + 0.15) ? 1 : 0; }
+function buildGrid() { for (let j = 0; j < GH; j++) for (let i = 0; i < GW; i++) grid[j * GW + i] = inObstacle((i + 0.5) * RES, (j + 0.5) * RES, robot.r + 0.15, false) ? 1 : 0; }
+const costmap = new Uint8Array(GW * GH);
+function buildCostmap() {   // static map + obstacles seen by the (last) lidar scan that are not on the map
+  costmap.set(grid);
+  const rad = robot.r + PED_R + 0.1, n = Math.ceil(rad / RES);
+  for (const [, r, px, py] of robot.scan) {
+    if (r >= 3 || inObstacle(px, py, 0.08, false)) continue;
+    const ci = Math.floor(px / RES), cj = Math.floor(py / RES);
+    for (let dj = -n; dj <= n; dj++) for (let di = -n; di <= n; di++) {
+      const i = ci + di, j = cj + dj; if (i < 0 || j < 0 || i >= GW || j >= GH) continue;
+      if (Math.hypot((i + 0.5) * RES - px, (j + 0.5) * RES - py) <= rad) costmap[j * GW + i] = 1;
+    }
+  }
+}
 function astar(s, g) {
+  const grid = costmap;
   const cell = (p) => [Math.max(0, Math.min(GW - 1, Math.floor(p.x / RES))), Math.max(0, Math.min(GH - 1, Math.floor(p.y / RES)))];
   const [si, sj] = cell(s), [gi, gj] = cell(g), start = sj * GW + si, end = gj * GW + gi;
   if (grid[end]) return null;
@@ -529,6 +752,7 @@ function astar(s, g) {
 }
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const running = (n) => { const t = sup.tasks.get(n); return !!(sup.running && t && t.status === "running"); };
+const lidarFresh = () => robot.scanAge < 0.2;
 function setGoal(x, y) {
   path = null;
   let best = null, bd = Infinity;   // snap to the nearest free (reachable-size) cell
@@ -543,8 +767,9 @@ canvas.addEventListener("click", (e) => {
   setGoal((e.clientX - r.left) / r.width * W, (e.clientY - r.top) / r.height * H);
 });
 
-function inObstacle(x, y, pad = 0) {
+function inObstacle(x, y, pad = 0, dyn = true) {
   if (x < pad || y < pad || x > W - pad || y > H - pad) return true;
+  if (dyn && peds.some((p) => Math.hypot(p.x - x, p.y - y) < PED_R + pad)) return true;
   return obstacles.some((o) => x > o.x - pad && x < o.x + o.w + pad && y > o.y - pad && y < o.y + o.h + pad);
 }
 function ray(x, y, a, max = 6) {
@@ -555,50 +780,74 @@ const gauss = () => (Math.random() + Math.random() + Math.random() - 1.5) * 0.8;
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
 function step(dt) {
-  // lidar
-  robot.scan = running("lidar") ? Array.from({ length: 72 }, (_, i) => { const a = robot.th + i / 72 * Math.PI * 2; return [a, ray(robot.x, robot.y, a)]; }) : [];
+  // process heartbeats: a running, non-hung process "publishes"
+  const nowMs = performance.now();
+  for (const t of sup.tasks.values()) if (sup.running && t.status === "running" && !t.stalled) t.lastBeat = nowMs;
+  supervise();
+  stepPeds(dt);
+  robot.bumpCd = Math.max(0, robot.bumpCd - dt);
+
+  // lidar: fresh scan only from a live, non-hung driver. A hung driver leaves the last scan in place (stale data).
+  if (active("lidar")) {
+    robot.scan = Array.from({ length: 72 }, (_, i) => { const a = robot.th + i / 72 * Math.PI * 2, r = ray(robot.x, robot.y, a); return [a, r, robot.x + Math.cos(a) * r, robot.y + Math.sin(a) * r]; });
+    robot.scanAge = 0;
+  } else {
+    robot.scanAge += dt;
+    if (!running("lidar")) robot.scan = [];
+  }
   robot.minRange = robot.scan.length ? Math.min(...robot.scan.map((s) => s[1])) : 0;
 
   // planner: A* on the static map (inflated), followed with a pure-pursuit style controller on the *estimated* pose
   let v = 0, w = 0;
-  if (running("planner") && goal) {
+  if (active("planner") && goal) {
     const e = robot.est, d = dist(e, goal);
     if (d < 0.25) {
       robot.goals++; flash = 1; emit("goal_reached", null, { x: +goal.x.toFixed(2), y: +goal.y.toFixed(2) });
       const pl = sup.tasks.get("planner"); if (pl) tlog(pl, `planner: goal reached (#${robot.goals})`);
       goal = null; path = null;
     } else {
-      if (!path || (replanIn -= dt) <= 0) { path = astar(e, goal); replanIn = 0.5; }
+      if (!path || (replanIn -= dt) <= 0) { buildCostmap(); path = astar(e, goal); replanIn = 0.25; }
       if (!path) { const pl = sup.tasks.get("planner"); if (pl && Math.random() < dt) tlog(pl, "planner: no path to goal"); }
       else {
         while (path.length > 1 && dist(e, path[0]) < 0.45) path.shift();
         const tgt = path[0];
         let ax = tgt.x - e.x, ay = tgt.y - e.y; const n = Math.hypot(ax, ay) || 1; ax /= n; ay /= n;
-        // local avoidance from lidar (only works if lidar is running)
-        for (const [a, r] of robot.scan) if (r < 0.6) { const k = (0.6 - r) / 0.6; const la = a - robot.th + e.th; ax -= Math.cos(la) * k * 0.6; ay -= Math.sin(la) * k * 0.6; }
+        // local avoidance + slow-down from the latest lidar scan (the planner cannot tell if that scan is stale)
+        let front = 9;
+        for (const [, , px, py] of robot.scan) {
+          const dx = px - e.x, dy = py - e.y, r = Math.hypot(dx, dy);
+          if (r < 0.6) { const k = (0.6 - r) / 0.6; ax -= dx / r * k * 0.6; ay -= dy / r * k * 0.6; }
+          if (Math.abs(wrap(Math.atan2(dy, dx) - e.th)) < 0.6) front = Math.min(front, r);
+        }
         const err = wrap(Math.atan2(ay, ax) - e.th);
         w = Math.max(-3, Math.min(3, 3.5 * err));
-        v = Math.min(1.0, d + 0.2) * Math.max(0, Math.cos(err)) ** 2;
+        v = Math.min(1.0, d + 0.2) * Math.max(0, Math.cos(err)) ** 2 * Math.max(0, Math.min(1, (front - 0.4) / 0.6));
       }
     }
   }
-  if (!running("motor")) { v = 0; w = 0; }
+  if (!active("motor")) { v = 0; w = 0; }
   robot.v += (v - robot.v) * Math.min(1, dt * 6); robot.w += (w - robot.w) * Math.min(1, dt * 6);
 
   // true motion with collision
   const nth = robot.th + robot.w * dt;
   const nx = robot.x + Math.cos(nth) * robot.v * dt, ny = robot.y + Math.sin(nth) * robot.v * dt;
   robot.th = wrap(nth);
-  if (inObstacle(nx, ny, robot.r)) {
-    if (robot.v > 0.15) { robot.bumps++; emit("collision", null, { x: +robot.x.toFixed(2), y: +robot.y.toFixed(2) }); const m = sup.tasks.get("motor"); if (m) tlog(m, "motor: bumper triggered!"); }
+  const ped = peds.find((p) => Math.hypot(p.x - nx, p.y - ny) < PED_R + robot.r);
+  if (ped) {
+    if (robot.v > 0.1 && !ped.hit) { ped.hit = true; robot.pedHits++; emit("collision_person", null, { x: +robot.x.toFixed(2), y: +robot.y.toFixed(2), v: +robot.v.toFixed(2) }); const m = sup.tasks.get("motor"); if (m) tlog(m, "motor: bumper triggered! (person)"); }
+    if (robot.v > 0.1) ped.flash = 0.8;
+    robot.v = Math.min(robot.v, 0);
+  } else if (inObstacle(nx, ny, robot.r, false)) {
+    if (robot.v > 0.15 && !robot.bumpCd) { robot.bumps++; robot.bumpCd = 1; emit("collision", null, { x: +robot.x.toFixed(2), y: +robot.y.toFixed(2) }); const m = sup.tasks.get("motor"); if (m) tlog(m, "motor: bumper triggered!"); }
     robot.v = -0.1;
   } else { robot.x = nx; robot.y = ny; }
+  if (!lidarFresh()) robot.blind += Math.abs(robot.v) * dt;
 
   // odometry (noisy) -> estimate; localization corrects it
-  const dv = robot.v * dt * (1 + gauss() * 0.15), dw = robot.w * dt + gauss() * 0.02 * Math.abs(robot.v) * dt * 10;
+  const dv = robot.v * dt * (1 + gauss() * 0.15), dw = robot.w * dt + gauss() * 0.02 * Math.abs(robot.v) * dt * 10 + 0.12 * Math.abs(robot.v) * dt;
   robot.est.th = wrap(robot.est.th + dw);
   robot.est.x += Math.cos(robot.est.th) * dv; robot.est.y += Math.sin(robot.est.th) * dv;
-  if (running("localization") && running("lidar")) {
+  if (active("localization") && lidarFresh()) {
     const k = Math.min(1, dt * 2.5);
     robot.est.x += (robot.x - robot.est.x) * k; robot.est.y += (robot.y - robot.est.y) * k; robot.est.th = wrap(robot.est.th + wrap(robot.th - robot.est.th) * k);
     robot.cov = Math.max(0.01, robot.cov * (1 - k));
@@ -614,19 +863,27 @@ function draw() {
   ctx.fillStyle = "#30363d"; obstacles.forEach((o) => ctx.fillRect(o.x * S, o.y * S, o.w * S, o.h * S));
   // lidar
   if (robot.scan.length) {
-    ctx.strokeStyle = "rgba(63,185,80,.18)"; ctx.fillStyle = "#3fb950";
-    for (const [a, r] of robot.scan) {
-      const ex = (robot.x + Math.cos(a) * r) * S, ey = (robot.y + Math.sin(a) * r) * S;
-      ctx.beginPath(); ctx.moveTo(robot.x * S, robot.y * S); ctx.lineTo(ex, ey); ctx.stroke();
+    const fresh = lidarFresh();
+    ctx.strokeStyle = fresh ? "rgba(63,185,80,.18)" : "rgba(210,153,34,.10)"; ctx.fillStyle = fresh ? "#3fb950" : "#d29922";
+    for (const [, r, px, py] of robot.scan) {
+      const ex = px * S, ey = py * S;
+      if (fresh) { ctx.beginPath(); ctx.moveTo(robot.x * S, robot.y * S); ctx.lineTo(ex, ey); ctx.stroke(); }
       if (r < 6) ctx.fillRect(ex - 1.5, ey - 1.5, 3, 3);
     }
+    if (!fresh) { ctx.font = "12px ui-monospace, monospace"; ctx.fillText(`lidar stale ${robot.scanAge.toFixed(1)}s (古いスキャン)`, 8, 16); }
+  }
+  // people
+  for (const p of peds) {
+    ctx.fillStyle = p.flash > 0 ? "#f85149" : "#ff7eb6";
+    ctx.beginPath(); ctx.arc(p.x * S, p.y * S, PED_R * S, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#0d1117"; ctx.font = "bold 13px sans-serif"; ctx.textAlign = "center"; ctx.fillText("人", p.x * S, p.y * S + 5); ctx.textAlign = "left";
   }
   // goal
   if (goal) {
     ctx.strokeStyle = "#58a6ff"; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.arc(goal.x * S, goal.y * S, 10, 0, Math.PI * 2); ctx.stroke();
     ctx.beginPath(); ctx.moveTo(goal.x * S - 14, goal.y * S); ctx.lineTo(goal.x * S + 14, goal.y * S); ctx.moveTo(goal.x * S, goal.y * S - 14); ctx.lineTo(goal.x * S, goal.y * S + 14); ctx.stroke();
-    if (running("planner") && path) { ctx.setLineDash([4, 6]); ctx.beginPath(); ctx.moveTo(robot.est.x * S, robot.est.y * S); path.forEach((q) => ctx.lineTo(q.x * S, q.y * S)); ctx.stroke(); ctx.setLineDash([]); }
+    if (active("planner") && path) { ctx.setLineDash([4, 6]); ctx.beginPath(); ctx.moveTo(robot.est.x * S, robot.est.y * S); path.forEach((q) => ctx.lineTo(q.x * S, q.y * S)); ctx.stroke(); ctx.setLineDash([]); }
   }
   // estimate (ghost) + uncertainty
   const e = robot.est;
@@ -637,6 +894,13 @@ function draw() {
   ctx.beginPath(); ctx.arc(robot.x * S, robot.y * S, robot.r * S, 0, Math.PI * 2); ctx.fill();
   ctx.strokeStyle = "#0d1117"; ctx.lineWidth = 3;
   ctx.beginPath(); ctx.moveTo(robot.x * S, robot.y * S); ctx.lineTo((robot.x + Math.cos(robot.th) * robot.r) * S, (robot.y + Math.sin(robot.th) * robot.r) * S); ctx.stroke();
+  const m = sup.tasks.get("motor");
+  if (sup.running && m && m.held) {
+    ctx.fillStyle = "#bc8cff"; ctx.font = "bold 13px ui-monospace, monospace"; ctx.textAlign = "center";
+    ctx.fillText("SAFE STOP", robot.x * S, (robot.y - robot.r) * S - 8); ctx.textAlign = "left";
+  }
+  ctx.fillStyle = "#8b949e"; ctx.font = "12px ui-monospace, monospace"; ctx.textAlign = "right";
+  ctx.fillText(`supervisor: ${isRobonux() ? "RoboNux (提案仕様)" : "baseline (プロセス監視のみ)"}`, canvas.width - 8, 16); ctx.textAlign = "left";
   if (!sup.running) {
     ctx.fillStyle = "rgba(13,17,23,.6)"; ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.fillStyle = "#8b949e"; ctx.font = "16px ui-monospace, monospace"; ctx.textAlign = "center";
@@ -646,9 +910,9 @@ function draw() {
 }
 
 function renderHud() {
-  const on = (n) => (running(n) ? "<b style='color:var(--ok)'>●</b>" : "<b style='color:var(--dim)'>○</b>");
+  const on = (n) => (active(n) ? "<b style='color:var(--ok)'>●</b>" : running(n) ? "<b style='color:var(--warn)'>●</b>" : "<b style='color:var(--dim)'>○</b>");
   hud.innerHTML = `${on("lidar")} lidar ${on("localization")} localization ${on("planner")} planner ${on("motor")} motor` +
-    ` &nbsp; goals <b>${robot.goals}</b> &nbsp; bumps <b>${robot.bumps}</b> &nbsp; pose err <b>${dist(robot, robot.est).toFixed(2)}m</b>`;
+    ` &nbsp; goals <b>${robot.goals}</b> &nbsp; bumps <b>${robot.bumps}</b> &nbsp; 人 <b>${robot.pedHits}</b> &nbsp; pose err <b>${dist(robot, robot.est).toFixed(2)}m</b>`;
 }
 
 let last = performance.now(), acc = 0;
@@ -673,9 +937,10 @@ const BOOT = [
   ["", ""],
   ["(playground) ここから先はブラウザ内でシミュレートした RoboNux userland です。", "dim"],
   ["help でコマンド一覧、tour で自動デモ。まずは: robonux init → robonux start -d config.yaml", "ok"],
+  ["⚖ compare（または「比較」ボタン）で、lidar ハング時の baseline と RoboNux 安全監督（提案仕様）を比べられます。", "mag"],
 ];
 (async function boot() {
-  buildGrid(); renderTasks(); syncCfgEditor(); requestAnimationFrame(frame);
+  buildGrid(); setMode("robonux"); renderTasks(); syncCfgEditor(); requestAnimationFrame(frame);
   input.disabled = true;
   for (const [l, c] of BOOT) { print(l, c); await sleep(180); }
   input.disabled = false; input.focus();
