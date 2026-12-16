@@ -4,6 +4,27 @@
 
 **https://rsasaki0109.github.io/RoboNux/** — インストール不要。ブラウザ内で RoboNux の CLI（`init` / `start` / `status` / `task` / `logs` / `events` / `reload` …）と監督ランタイムの挙動（`restart_policy` など）をシミュレートし、lidar / localization / planner / motor タスクで動くロボットを操作できます。ソースは `docs/index.html`（依存なしの単一 HTML）で、`main` への push 時に `.github/workflows/pages.yml` が GitHub Pages へデプロイします。ローカルでは `docs/index.html` をブラウザで開くだけで動きます。
 
+### ⚖ 比較シナリオ：ロボット向け安全監督（提案仕様）
+
+Playground の「比較」ボタン（または `compare`）で、**走行中に lidar ドライバがハング（プロセスは生きているがデータが止まる）→ 人が進路に入る** というシナリオを 2 つの監視方式で比べられます。
+
+| | baseline（プロセスの生死だけを監視） | RoboNux（提案仕様） |
+|---|---|---|
+| ハング中の lidar の status | `running`（異常に気づかない） | `stale` → 自動再起動 |
+| motor | 走り続ける | 約 0.3 秒で `safe_stop`、lidar が復帰したら自動で再開 |
+| 結果（シミュレーション） | lidar なしで約 3.5m 走り、人と衝突 | 衝突なし |
+
+使っている config キー（**現行の `robonux` バイナリには未実装の提案**です）:
+
+```yaml
+  - name: lidar
+    heartbeat_ms: 300          # データが 300ms 途絶えたら stale
+    on_stall: restart          # stale になったら再起動
+  - name: motor
+    requires: [lidar, localization]
+    on_requires_lost: safe_stop  # プロセスは生かしたまま速度0、復帰で再開
+```
+
 開発の優先順位・カーネル路線・やらないことは **`PLAN.md`** にまとめています。
 
 RoboNuxは、Linux上で「タスク」を管理単位として実行・停止・状態確認・ログ収集を行う、ロボティクス向けの軽量な実行基盤です。
