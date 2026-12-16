@@ -1,5 +1,9 @@
 # RoboNux (MVP)
 
+## 🎮 Playground（ブラウザで遊ぶ）
+
+**https://rsasaki0109.github.io/RoboNux/** — インストール不要。ブラウザ内で RoboNux の CLI（`init` / `start` / `status` / `task` / `logs` / `events` / `reload` …）と監督ランタイムの挙動（`restart_policy` など）をシミュレートし、lidar / localization / planner / motor タスクで動くロボットを操作できます。ソースは `docs/index.html`（依存なしの単一 HTML）で、`main` への push 時に `.github/workflows/pages.yml` が GitHub Pages へデプロイします。ローカルでは `docs/index.html` をブラウザで開くだけで動きます。
+
 開発の優先順位・カーネル路線・やらないことは **`PLAN.md`** にまとめています。
 
 RoboNuxは、Linux上で「タスク」を管理単位として実行・停止・状態確認・ログ収集を行う、ロボティクス向けの軽量な実行基盤です。
