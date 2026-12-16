@@ -54,10 +54,14 @@ fn main() -> ExitCode {
 
     let mut child = cmd.spawn().expect("failed to start qemu-system-x86_64");
     let status = child.wait().expect("failed to wait on qemu");
-    let code = match status.code().unwrap_or(1) {
-        0x10 => 0,
-        0x11 => 1,
-        _ => 2,
+    // isa-debug-exit makes QEMU exit with (value << 1) | 1
+    let code = match status.code() {
+        Some(c) if c == (0x10 << 1) | 1 => 0, // QemuExitCode::Success
+        Some(c) if c == (0x11 << 1) | 1 => 1, // QemuExitCode::Failed
+        other => {
+            eprintln!("qemu exited unexpectedly: {other:?}");
+            2
+        }
     };
     ExitCode::from(code as u8)
 }
