@@ -4,7 +4,7 @@
 
 ## 前提
 
-- `rustup`（**nightly** が `kernel/rust-toolchain.toml` で指定されます）
+- `rustup`（**日付固定の nightly**（`nightly-2026-12-16`）が `kernel/rust-toolchain.toml` で指定されます。nightly を上げるときは `cargo run -- bios` が通ることを確認してから日付を更新してください）
 - コンポーネント: `llvm-tools`, `rust-src`, ターゲット `x86_64-unknown-none`（初回 `cargo build` で同期されます）
 - QEMU: `qemu-system-x86_64`
 
@@ -24,7 +24,25 @@ cargo run -- bios    # レガシー BIOS ブートで QEMU
 # cargo run -- uefi  # UEFI（OVMF を取得して実行）
 ```
 
-シリアルにカーネルからのメッセージが出て、`isa-debug-exit` で終了ステータス 0 なら成功です。
+シリアルにカーネルからのメッセージが出て、`isa-debug-exit` で終了ステータス 0 なら成功です（カーネルが失敗を報告すると 1、QEMU が想定外の終わり方をすると 2）。CI（`.github/workflows/ci.yml`）でも BIOS ブートと自己テストを毎回確認しています。
+
+現在のカーネルが行うこと（フェーズ B）:
+
+- `BootInfo` のメモリマップを検証（start < end、整列、重なりなし）し、全領域と usable の合計をシリアルに出力
+- カーネルイメージが usable 領域と重ならないことを確認
+- 物理メモリ全体をマップ（`Mapping::Dynamic`）し、バンプ方式のフレームアロケータ（`memory::BumpFrameAllocator`、`x86_64` の `FrameAllocator` 実装）で 64 フレームを確保。各フレームが usable・4 KiB 整列・重複なしであることと、書き込んだパターンを読み戻せることを確認して `PHASE B OK` を出力
+
+出力例（QEMU 既定の 128 MiB）:
+
+```
+memory map: 10 regions
+  [ 0] 0x0000000000-0x000009fc00       639 KiB  usable
+  ...
+summary: usable 122 MiB in 3 regions (31377 frames of 4 KiB), reserved 12588405 KiB, highest 0x10000000000
+kernel image: phys 0x1000000 + 763 KiB
+frame allocator: 64 frames 0x1000..=0x40000 written and verified (all usable, aligned, unique)
+PHASE B OK
+```
 
 ## 構成
 

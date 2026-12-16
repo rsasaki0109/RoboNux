@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  robonux:
+    name: robonux (Linux runtime) tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --manifest-path robonux/Cargo.toml
+
+  kernel:
+    name: kernel boots in QEMU (BIOS)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install QEMU
+        run: sudo apt-get update && sudo apt-get install -y qemu-system-x86
+      - name: Build (toolchain pinned by kernel/rust-toolchain.toml)
+        working-directory: kernel
+        run: cargo build
+      - name: Boot and self-test
+        working-directory: kernel
+        timeout-minutes: 5
+        run: |
+          cargo run -- bios | tee serial.log
+          grep -q "PHASE B OK" serial.log
