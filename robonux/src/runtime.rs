@@ -79,6 +79,7 @@ pub struct Manager {
     logger: SupervisorLogger,
     running: Arc<Mutex<BTreeMap<String, u32>>>,
     restarts: Arc<Mutex<BTreeMap<String, u32>>>,
+    pub(crate) health: Arc<Mutex<BTreeMap<String, crate::health::Health>>>,
 }
 
 impl Manager {
@@ -88,6 +89,44 @@ impl Manager {
             logger,
             running: Arc::new(Mutex::new(BTreeMap::new())),
             restarts: Arc::new(Mutex::new(BTreeMap::new())),
+            health: Arc::new(Mutex::new(BTreeMap::new())),
+        }
+    }
+
+    pub fn log_event(&self, event: &str, fields: serde_json::Value) {
+        self.logger.log_event(now_for_logs(), event, fields);
+    }
+
+    pub fn pid_of(&self, name: &str) -> Option<u32> {
+        self.running.lock().ok().and_then(|m| m.get(name).copied())
+    }
+
+    /// Increment the restart counter; returns the new count.
+    pub fn bump_restart_counter(&self, name: &str) -> u32 {
+        let mut m = self.restarts.lock().expect("lock");
+        let c = m.get(name).copied().unwrap_or(0).saturating_add(1);
+        m.insert(name.to_string(), c);
+        c
+    }
+
+    /// "held" / "stale" when safety supervision overrides the plain running/stopped status.
+    pub fn health_label(&self, name: &str) -> Option<&'static str> {
+        let m = self.health.lock().ok()?;
+        let h = m.get(name)?;
+        if h.hold.is_some() {
+            Some("held")
+        } else if h.stale {
+            Some("stale")
+        } else {
+            None
+        }
+    }
+
+    fn clear_hold(&self, name: &str) {
+        if let Ok(mut m) = self.health.lock() {
+            if let Some(h) = m.get_mut(name) {
+                h.hold = None;
+            }
         }
     }
 
@@ -100,6 +139,8 @@ impl Manager {
     }
 
     pub fn start_task(&self, t: &Task) -> Result<()> {
+        // A (re)started process begins un-held; the health monitor re-applies a hold if needed.
+        self.clear_hold(&t.name);
         let args = t.cmd.to_args().context("cmd args")?;
         let log_path = self.paths.log_dir.join(format!("{}.log", t.name));
         let mut log_file = fs::OpenOptions::new()
@@ -157,10 +198,20 @@ impl Manager {
         let task = t.clone();
         std::thread::spawn(move || {
             let status = child.wait();
-            mgr.running
+            // Only untrack if the map still points at *this* pid. If it does not, the task was
+            // stopped on purpose (stop_one) or already replaced: do not apply restart_policy.
+            let was_tracked = mgr
+                .running
                 .lock()
-                .ok()
-                .and_then(|mut m| m.remove(&task.name));
+                .map(|mut m| {
+                    if m.get(&task.name) == Some(&pid) {
+                        m.remove(&task.name);
+                        true
+                    } else {
+                        false
+                    }
+                })
+                .unwrap_or(false);
 
             mgr.logger.log_event(
                 now_for_logs(),
@@ -181,7 +232,7 @@ impl Manager {
             let delay = Duration::from_millis(task.restart_delay_ms.unwrap_or(1000));
 
             let success = status.ok().map(|s| s.success()).unwrap_or(false);
-            if policy == "never" {
+            if policy == "never" || !was_tracked {
                 return;
             }
 
@@ -250,6 +301,12 @@ impl Manager {
     }
 
     pub fn stop_one(&self, name: &str, grace: Duration) -> Result<()> {
+        // An explicit stop cancels any safety hold so the monitor will not auto-start it again.
+        self.clear_hold(name);
+        self.stop_one_raw(name, grace)
+    }
+
+    pub(crate) fn stop_one_raw(&self, name: &str, grace: Duration) -> Result<()> {
         let pid = self
             .running
             .lock()

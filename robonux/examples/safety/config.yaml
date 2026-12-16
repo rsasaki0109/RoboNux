@@ -1,0 +1,23 @@
+# Safety supervision demo. Run from this directory:
+#   ../../target/release/robonux start -d config.yaml
+#   touch hang          # make the lidar driver hang
+#   ../../target/release/robonux events -n 20
+grace_ms: 1000
+tasks:
+  - name: lidar
+    cmd: ["bash", "lidar.sh"]
+    restart_policy: on-failure
+    max_restarts: 3
+    restart_delay_ms: 500
+    heartbeat_ms: 300        # stale if the log has not grown for 300ms
+    on_stall: restart        # restart a stale (hung) driver
+  - name: localization
+    cmd: ["bash", "localization.sh"]
+    requires: [lidar]
+    # this program does not handle SIGUSR1/2, so freeze/thaw it instead
+    safe_stop_signal: SIGSTOP
+    resume_signal: SIGCONT
+  - name: motor
+    cmd: ["bash", "motor.sh"]
+    requires: [lidar, localization]
+    on_requires_lost: safe_stop   # SIGUSR1 now, SIGUSR2 when everything is healthy again

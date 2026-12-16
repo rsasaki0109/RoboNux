@@ -4,26 +4,56 @@
 
 **https://rsasaki0109.github.io/RoboNux/** — インストール不要。ブラウザ内で RoboNux の CLI（`init` / `start` / `status` / `task` / `logs` / `events` / `reload` …）と監督ランタイムの挙動（`restart_policy` など）をシミュレートし、lidar / localization / planner / motor タスクで動くロボットを操作できます。ソースは `docs/index.html`（依存なしの単一 HTML）で、`main` への push 時に `.github/workflows/pages.yml` が GitHub Pages へデプロイします。ローカルでは `docs/index.html` をブラウザで開くだけで動きます。
 
-### ⚖ 比較シナリオ：ロボット向け安全監督（提案仕様）
+### ⚖ 比較シナリオ（ブラウザ）
 
-Playground の「比較」ボタン（または `compare`）で、**走行中に lidar ドライバがハング（プロセスは生きているがデータが止まる）→ 人が進路に入る** というシナリオを 2 つの監視方式で比べられます。
+Playground の「比較」ボタン（または `compare`）で、**走行中に lidar ドライバがハング（プロセスは生きているがデータが止まる）→ 人が進路に入る** というシナリオを、プロセスの生死だけを見る監視（baseline）と RoboNux の安全監督で比べられます。シミュレーション上は baseline が lidar なしで約 3.5m 走って人と衝突し、RoboNux は約 0.3 秒で motor を安全停止します。実装と実測は次の節を見てください。
 
-| | baseline（プロセスの生死だけを監視） | RoboNux（提案仕様） |
-|---|---|---|
-| ハング中の lidar の status | `running`（異常に気づかない） | `stale` → 自動再起動 |
-| motor | 走り続ける | 約 0.3 秒で `safe_stop`、lidar が復帰したら自動で再開 |
-| 結果（シミュレーション） | lidar なしで約 3.5m 走り、人と衝突 | 衝突なし |
+## 🛡 安全監督（safety supervision）
 
-使っている config キー（**現行の `robonux` バイナリには未実装の提案**です）:
+ROS 2 launch の `respawn` のようなプロセス監視は、**プロセスが生きていれば `running`** と判断します。ドライバがハングしてデータだけ止まっても気づきません。RoboNux はタスクの出力（ログ）の途絶えを検知し、依存するタスクを**プロセスを生かしたまま**安全停止し、復帰したら自動で再開します。
 
 ```yaml
+tasks:
   - name: lidar
-    heartbeat_ms: 300          # データが 300ms 途絶えたら stale
-    on_stall: restart          # stale になったら再起動
+    cmd: ["./lidar_driver"]
+    restart_policy: on-failure
+    max_restarts: 3
+    restart_delay_ms: 500
+    heartbeat_ms: 300          # ログが 300ms 増えなければ stale
+    on_stall: restart          # stale なら再起動（max_restarts に数える）
   - name: motor
+    cmd: ["./motor_ctrl"]
     requires: [lidar, localization]
-    on_requires_lost: safe_stop  # プロセスは生かしたまま速度0、復帰で再開
+    on_requires_lost: safe_stop   # 依存先が不健全になったら SIGUSR1、復帰したら SIGUSR2
 ```
+
+| キー | 意味 |
+|---|---|
+| `heartbeat_ms` | タスクのログ（stdout/stderr）がこの時間増えなければ `stale`。タスク側の変更は不要です（定期的に何か出力していれば良い） |
+| `on_stall` | `restart`（stale なタスクを再起動。`heartbeat_ms` と `max_restarts > 0` が必要）/ `none`（既定） |
+| `requires` | このタスクが動くために**健全**（起動中・hold されていない・stale でない）であるべきタスク。存在しない名前と循環依存は `validate` で弾きます |
+| `on_requires_lost` | `safe_stop`（既定。シグナルを送りプロセスは残す）/ `stop`（停止し、復帰時に起動し直す） |
+| `safe_stop_signal` / `resume_signal` | 既定は `SIGUSR1` / `SIGUSR2`。シグナルを処理しないプログラムには `SIGSTOP` / `SIGCONT` を使ってください（`SIGUSR1` の既定動作はプロセス終了です） |
+
+`status` / `task list` には `stale`（ハング検知中）と `held`（依存先待ちで停止中）が表示され、`events` には `task_stale` / `requires_lost` / `requires_restored` / `task_recovered` などが記録されます。
+
+**実測**（`robonux/examples/safety/compare.sh`、4 コア Linux、各 5 回）:
+
+| | ハング中の lidar status | motor | 
+|---|---|---|
+| baseline（`baseline.yaml`、安全キーなし） | `running` | 止まらない（約 2.8 秒の計測中ずっと走行指令を出し続けた） |
+| RoboNux（`config.yaml`） | `stale` → 再起動 | ハングから **314–324ms** で `SAFE_STOP`、lidar が再起動して **881–891ms** で `RESUME`（同じプロセスのまま） |
+
+`heartbeat_ms: 300` に対して検知の遅れは 20ms 程度です。統合テストは `robonux/tests/safety.rs` にあります。
+
+試し方:
+
+```bash
+cargo build --release --manifest-path robonux/Cargo.toml
+robonux/examples/safety/compare.sh
+```
+
+注意: タスクは `robonux start` を実行したディレクトリで起動されます（`--cwd` の場所ではありません）。
 
 開発の優先順位・カーネル路線・やらないことは **`PLAN.md`** にまとめています。
 

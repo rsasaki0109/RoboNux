@@ -1,5 +1,6 @@
 mod config;
 mod events;
+mod health;
 mod ipc;
 mod logs;
 mod runtime;
@@ -270,6 +271,7 @@ fn cmd_start(
     let shutdown2 = shutdown.clone();
     let mgr2 = mgr.clone();
     let tasks2 = Arc::new(Mutex::new(tasks));
+    health::spawn_monitor(mgr.clone(), tasks2.clone(), grace, shutdown.clone());
     let pending_start_new2 = Arc::new(Mutex::new(BTreeSet::new()));
     let grace2 = grace;
     std::thread::spawn(move || {
