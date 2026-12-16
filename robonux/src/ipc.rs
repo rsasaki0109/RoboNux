@@ -535,9 +535,12 @@ fn handle_conn(
                     } else {
                         None
                     };
+                    let status = mgr
+                        .health_label(&name)
+                        .unwrap_or(if running { "running" } else { "stopped" });
                     out.push(TaskStatus {
                         name: name.clone(),
-                        status: if running { "running" } else { "stopped" }.to_string(),
+                        status: status.to_string(),
                         pid: st.as_ref().map(|s| s.pid),
                         cmd: Some(t.cmd.to_args().unwrap_or_default()),
                         log_path: Some(st.as_ref().map(|s| s.log_path.clone()).unwrap_or_else(

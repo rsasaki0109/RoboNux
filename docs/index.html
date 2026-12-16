@@ -78,7 +78,7 @@
         <b>RoboNux</b> = <code>heartbeat_ms</code> でデータ停止を検知 → <code>requires</code> で motor を <code>safe_stop</code>（プロセスは生かしたまま速度0）→ <code>on_stall: restart</code> で lidar を再起動 → 復帰したら自動で再開。</p>
         <p><button data-s="baseline">▶ baseline で実行</button> <button data-s="robonux">▶ RoboNux で実行</button> <button data-s="both">▶ 両方続けて実行</button> &nbsp; 監視モード: <b id="mode-label"></b> <button id="mode-toggle">切替</button></p>
         <table><thead><tr><th>mode</th><th>ハング中の lidar status</th><th>motor 停止まで</th><th>人との衝突</th><th>壁との衝突</th><th>lidar なしで走った距離</th></tr></thead><tbody id="cmp-rows"><tr><td colspan="6" style="color:var(--dim)">(まだ実行していません)</td></tr></tbody></table>
-        <p class="note" style="margin-top:10px">⚠ RoboNux 側の <code>requires</code> / <code>heartbeat_ms</code> / <code>on_requires_lost</code> / <code>on_stall</code> は<b>提案仕様</b>のデモで、現行の <code>robonux</code> バイナリには未実装です。systemd でも <code>WatchdogSec=</code>（アプリ側の sd_notify 実装が必要）と <code>BindsTo=</code> を組み合わせれば近いことはできますが、依存先はプロセスごと停止になります。この案の違いは、プロセスを生かしたまま出力だけ止める <code>safe_stop</code> と、復帰時の自動再開を config の数行で書ける点です。</p>
+        <p class="note" style="margin-top:10px">⚠ RoboNux 側の <code>requires</code> / <code>heartbeat_ms</code> / <code>on_requires_lost</code> / <code>on_stall</code> は <code>robonux</code> に実装済みです。実機相当の計測（ダミーの lidar を本当にハングさせる）では、ハングから 314–324ms で motor に <code>SAFE_STOP</code> が届き、lidar 再起動後 約 0.9 秒で <code>RESUME</code> しました（<a href="https://github.com/rsasaki0109/RoboNux/tree/main/robonux/examples/safety" style="color:var(--acc)">examples/safety</a>）。このページのロボットはシミュレーションです。systemd でも <code>WatchdogSec=</code>（アプリ側の sd_notify 実装が必要）と <code>BindsTo=</code> を組み合わせれば近いことはできますが、依存先はプロセスごと停止になります。RoboNux の違いは、プロセスを生かしたまま出力だけ止める <code>safe_stop</code> と、復帰時の自動再開を config の数行で書ける点です。</p>
       </div>
     </div>
   </section>
@@ -95,14 +95,14 @@ tasks:
     restart_policy: on-failure
     max_restarts: 3
     restart_delay_ms: 1000
-    heartbeat_ms: 300          # (提案) データが 300ms 途絶えたら stale
-    on_stall: restart          # (提案) stale になったら再起動
+    heartbeat_ms: 300          # データが 300ms 途絶えたら stale
+    on_stall: restart          # stale になったら再起動
   - name: localization
     cmd: "./localizer --map arena.pgm"
     restart_policy: always
     max_restarts: 3
     restart_delay_ms: 500
-    requires: [lidar]          # (提案) lidar が健全なときだけ動く
+    requires: [lidar]          # lidar が健全なときだけ動く
   - name: planner
     cmd: "./planner"
     restart_policy: on-failure
@@ -113,7 +113,7 @@ tasks:
     cmd: "./motor_ctrl --port /dev/ttyACM0"
     restart_policy: never
     requires: [lidar, localization]
-    on_requires_lost: safe_stop  # (提案) プロセスは生かしたまま速度0
+    on_requires_lost: safe_stop  # プロセスは生かしたまま速度0
 `;
 
 const fs = { initialized: false, files: {} };   // path -> text
@@ -331,7 +331,7 @@ function supervise() {
 function setMode(m) {
   sup.mode = m;
   if (m === "baseline") for (const t of sup.tasks.values()) { if (t.held) { t.held = false; if (t.status !== "running" && sup.running) startTask(t); } t.staleFlag = false; }
-  document.getElementById("mode-label").textContent = m === "robonux" ? "RoboNux (提案仕様)" : "baseline (プロセス監視のみ)";
+  document.getElementById("mode-label").textContent = m === "robonux" ? "RoboNux (安全監督)" : "baseline (プロセス監視のみ)";
   emit("mode_changed", null, { mode: m });
 }
 
@@ -374,7 +374,7 @@ const HELP = `RoboNux playground — 使えるコマンド:
   遊び用 (シミュレータ専用):
   fault <task> [code]              タスクをクラッシュさせる (restart_policy を観察)
   stall <task>                     タスクをハングさせる (プロセスは生きたまま出力停止)
-  mode robonux|baseline            監視モード切替 (提案仕様 / プロセス監視のみ)
+  mode robonux|baseline            監視モード切替 (安全監督 / プロセス監視のみ)
   compare [baseline|robonux]       比較シナリオを実行
   goal <x> <y>                     ゴール設定 (arena クリックでも可)
   cat config.yaml / ls / clear / help / tour
@@ -900,7 +900,7 @@ function draw() {
     ctx.fillText("SAFE STOP", robot.x * S, (robot.y - robot.r) * S - 8); ctx.textAlign = "left";
   }
   ctx.fillStyle = "#8b949e"; ctx.font = "12px ui-monospace, monospace"; ctx.textAlign = "right";
-  ctx.fillText(`supervisor: ${isRobonux() ? "RoboNux (提案仕様)" : "baseline (プロセス監視のみ)"}`, canvas.width - 8, 16); ctx.textAlign = "left";
+  ctx.fillText(`supervisor: ${isRobonux() ? "RoboNux (安全監督)" : "baseline (プロセス監視のみ)"}`, canvas.width - 8, 16); ctx.textAlign = "left";
   if (!sup.running) {
     ctx.fillStyle = "rgba(13,17,23,.6)"; ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.fillStyle = "#8b949e"; ctx.font = "16px ui-monospace, monospace"; ctx.textAlign = "center";
@@ -937,7 +937,7 @@ const BOOT = [
   ["", ""],
   ["(playground) ここから先はブラウザ内でシミュレートした RoboNux userland です。", "dim"],
   ["help でコマンド一覧、tour で自動デモ。まずは: robonux init → robonux start -d config.yaml", "ok"],
-  ["⚖ compare（または「比較」ボタン）で、lidar ハング時の baseline と RoboNux 安全監督（提案仕様）を比べられます。", "mag"],
+  ["⚖ compare（または「比較」ボタン）で、lidar ハング時の baseline と RoboNux 安全監督を比べられます。", "mag"],
 ];
 (async function boot() {
   buildGrid(); setMode("robonux"); renderTasks(); syncCfgEditor(); requestAnimationFrame(frame);

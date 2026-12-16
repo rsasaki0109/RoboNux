@@ -1,0 +1,12 @@
+# Same tasks with process-liveness supervision only (no safety keys), for comparison.
+grace_ms: 1000
+tasks:
+  - name: lidar
+    cmd: ["bash", "lidar.sh"]
+    restart_policy: on-failure
+    max_restarts: 3
+    restart_delay_ms: 500
+  - name: localization
+    cmd: ["bash", "localization.sh"]
+  - name: motor
+    cmd: ["bash", "motor.sh"]
