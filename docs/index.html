@@ -1,0 +1,685 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RoboNux Playground</title>
+<style>
+  :root {
+    --bg: #0d1117; --panel: #161b22; --line: #30363d; --fg: #e6edf3; --dim: #8b949e;
+    --ok: #3fb950; --warn: #d29922; --err: #f85149; --acc: #58a6ff; --mag: #bc8cff;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg);
+    font: 14px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, "Noto Sans Mono CJK JP", monospace; }
+  header { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 16px; margin: 0; }
+  header .tag { color: var(--dim); font-size: 12px; }
+  header a { color: var(--acc); margin-left: auto; text-decoration: none; font-size: 12px; }
+  main { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 12px; padding: 12px; height: calc(100% - 45px); }
+  @media (max-width: 900px) { header .tag { display: none; } main { grid-template-columns: 1fr; height: auto; } #term { height: 60vh; } }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; display: flex; flex-direction: column; min-height: 0; }
+  .card h2 { font-size: 12px; font-weight: 600; color: var(--dim); margin: 0; padding: 6px 10px; border-bottom: 1px solid var(--line); display: flex; gap: 8px; align-items: center; }
+  .card h2 .sp { flex: 1; }
+  #term { flex: 1; overflow-y: auto; padding: 10px; white-space: pre-wrap; word-break: break-all; cursor: text; }
+  #term .in { color: var(--fg); }
+  #term .ok { color: var(--ok); } #term .err { color: var(--err); } #term .dim { color: var(--dim); }
+  #term .acc { color: var(--acc); } #term .mag { color: var(--mag); } #term .warn { color: var(--warn); }
+  #prompt-line { display: flex; }
+  #prompt-line .ps { color: var(--ok); white-space: pre; }
+  #cmd { flex: 1; background: transparent; border: 0; outline: 0; color: var(--fg); font: inherit; padding: 0; }
+  .right { display: grid; grid-template-rows: auto auto minmax(0, 1fr); gap: 12px; min-height: 0; }
+  #arena { width: 100%; aspect-ratio: 16 / 10; display: block; background: #0a0e14; cursor: crosshair; }
+  #hud { display: flex; gap: 14px; padding: 6px 10px; font-size: 12px; color: var(--dim); border-top: 1px solid var(--line); flex-wrap: wrap; }
+  #hud b { color: var(--fg); font-weight: 600; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  td, th { padding: 5px 8px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
+  th { color: var(--dim); font-weight: 500; }
+  .st { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
+  .running { background: var(--ok); } .stopped { background: var(--dim); } .exited { background: var(--err); } .restarting { background: var(--warn); }
+  button { background: #21262d; color: var(--fg); border: 1px solid var(--line); border-radius: 5px; font: inherit; font-size: 11px; padding: 2px 7px; cursor: pointer; }
+  button:hover { border-color: var(--acc); }
+  button.danger:hover { border-color: var(--err); }
+  textarea { flex: 1; min-height: 140px; resize: none; background: #0a0e14; color: var(--fg); border: 0; padding: 10px; font: inherit; font-size: 12px; outline: 0; }
+  .tabs button.on { border-color: var(--acc); color: var(--acc); }
+  #taskpane, #cfgpane { display: flex; flex-direction: column; min-height: 0; flex: 1; overflow: auto; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🤖 RoboNux Playground</h1>
+  <span class="tag">ブラウザ内シミュレーション — 監督ランタイム CLI とロボットを動かして遊べます</span>
+  <a href="https://github.com/rsasaki0109/RoboNux">GitHub ↗</a>
+</header>
+<main>
+  <section class="card">
+    <h2>terminal — robonux@sim<span class="sp"></span><button id="quick">▶ init + start</button><button id="tour-btn">tour</button><button data-q="help">help</button></h2>
+    <div id="term"><div id="out"></div><div id="prompt-line"><span class="ps">robonux@sim:~/ws$ </span><input id="cmd" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="command"></div></div>
+  </section>
+  <section class="right">
+    <div class="card">
+      <h2>arena — クリックでゴールを置く<span class="sp"></span><button id="reset-btn">reset robot</button></h2>
+      <canvas id="arena" width="800" height="500"></canvas>
+      <div id="hud"></div>
+    </div>
+    <div class="card" style="min-height:0">
+      <h2 class="tabs"><button id="tab-tasks" class="on">tasks</button><button id="tab-cfg">config.yaml</button><span class="sp"></span><span id="sup-state"></span></h2>
+      <div id="taskpane"><table><thead><tr><th>task</th><th>status</th><th>pid</th><th>restarts</th><th>policy</th><th></th></tr></thead><tbody id="tasks"></tbody></table></div>
+      <div id="cfgpane" style="display:none"><textarea id="cfg" spellcheck="false"></textarea>
+        <h2 style="border-top:1px solid var(--line)"><button id="save-cfg">save</button><button id="reload-cfg">save + reload --start-new</button><span class="sp"></span><span>known tasks: lidar / localization / planner / motor</span></h2></div>
+    </div>
+  </section>
+</main>
+<script>
+"use strict";
+// ---------------------------------------------------------------------------
+// Virtual workspace / config
+// ---------------------------------------------------------------------------
+const DEFAULT_CONFIG = `grace_ms: 5000
+tasks:
+  - name: lidar
+    cmd: ["./lidar_driver", "--hz", "10"]
+    restart_policy: on-failure
+    max_restarts: 3
+    restart_delay_ms: 500
+  - name: localization
+    cmd: "./localizer --map arena.pgm"
+    restart_policy: always
+    max_restarts: 3
+    restart_delay_ms: 500
+  - name: planner
+    cmd: "./planner"
+    restart_policy: on-failure
+    max_restarts: 2
+    restart_delay_ms: 1000
+  - name: motor
+    cmd: "./motor_ctrl --port /dev/ttyACM0"
+    restart_policy: never
+`;
+
+const fs = { initialized: false, files: {} };   // path -> text
+let nextPid = 4100;
+
+// Minimal YAML (and JSON) reader for the RoboNux config schema.
+function parseConfig(text) {
+  const t = text.trim();
+  if (t.startsWith("{")) return JSON.parse(t);
+  const cfg = { tasks: [] };
+  let inTasks = false, cur = null;
+  const scalar = (v) => {
+    v = v.trim();
+    if (v.startsWith("[")) return JSON.parse(v);
+    if (/^".*"$/.test(v) || /^'.*'$/.test(v)) return v.slice(1, -1);
+    if (/^-?\d+$/.test(v)) return parseInt(v, 10);
+    return v;
+  };
+  text.split("\n").forEach((raw, i) => {
+    const line = raw.replace(/\s+#.*$/, "");
+    if (!line.trim() || line.trim().startsWith("#")) return;
+    const ind = line.match(/^ */)[0].length;
+    let m;
+    if (ind === 0) {
+      if (!(m = line.match(/^([\w-]+):\s*(.*)$/))) throw new Error(`line ${i + 1}: cannot parse`);
+      inTasks = m[1] === "tasks";
+      if (!inTasks) cfg[m[1]] = scalar(m[2]);
+      return;
+    }
+    if (!inTasks) throw new Error(`line ${i + 1}: unexpected indentation`);
+    let body = line.trim();
+    if (body.startsWith("- ")) { cur = {}; cfg.tasks.push(cur); body = body.slice(2); }
+    if (!cur) throw new Error(`line ${i + 1}: expected '- name: ...'`);
+    if (!(m = body.match(/^([\w-]+):\s*(.*)$/))) throw new Error(`line ${i + 1}: cannot parse`);
+    try { cur[m[1]] = scalar(m[2]); } catch (e) { throw new Error(`line ${i + 1}: ${e.message}`); }
+  });
+  return cfg;
+}
+
+function validateConfig(cfg) {
+  const warnings = [];
+  if (!cfg.tasks || cfg.tasks.length === 0) throw new Error("tasks is empty");
+  const seen = new Set();
+  cfg.tasks.forEach((t, i) => {
+    if (!t.name || !String(t.name).trim()) throw new Error(`tasks[${i}].name is empty`);
+    if (seen.has(t.name)) throw new Error(`duplicate task name: ${t.name}`);
+    seen.add(t.name);
+    if (t.cmd === undefined || (Array.isArray(t.cmd) && t.cmd.length === 0) || t.cmd === "")
+      throw new Error(`tasks[${i}].cmd: cmd is empty`);
+    if (t.restart_policy !== undefined) {
+      const p = String(t.restart_policy).toLowerCase();
+      if (!["never", "on-failure", "always"].includes(p))
+        throw new Error(`tasks[${i}].restart_policy must be 'never', 'on-failure', or 'always'`);
+      if ((p === "on-failure" || p === "always") && !(t.max_restarts > 0))
+        throw new Error(`tasks[${i}].max_restarts must be > 0 when restart_policy is '${p}'`);
+    }
+    if (!KNOWN[t.name]) warnings.push(`warning: tasks[${i}] '${t.name}' is not a known simulated driver; it will only print log ticks`);
+  });
+  return warnings;
+}
+
+// ---------------------------------------------------------------------------
+// Supervisor simulation
+// ---------------------------------------------------------------------------
+const sup = { running: false, pid: 0, startedAt: null, configPath: null, tasks: new Map(), events: [] };
+const KNOWN = {
+  lidar:        { every: 1000, msg: () => `lidar tick ${now()} scan=360 min_range=${robot.minRange.toFixed(2)}m` },
+  localization: { every: 2000, msg: () => `localization tick ${now()} pose=(${robot.est.x.toFixed(2)}, ${robot.est.y.toFixed(2)}, ${(robot.est.th * 180 / Math.PI).toFixed(0)}deg) cov=${robot.cov.toFixed(3)}` },
+  planner:      { every: 1500, msg: () => goal ? `planner tick ${now()} goal=(${goal.x.toFixed(1)}, ${goal.y.toFixed(1)}) dist=${dist(robot.est, goal).toFixed(2)}m` : `planner tick ${now()} idle (no goal)` },
+  motor:        { every: 1000, msg: () => `motor tick ${now()} v=${robot.v.toFixed(2)}m/s w=${robot.w.toFixed(2)}rad/s` },
+};
+const now = () => Math.floor(Date.now() / 1000);
+const iso = () => new Date().toISOString();
+const cmdArgs = (c) => Array.isArray(c) ? c.map(String) : String(c).split(/\s+/).filter(Boolean);
+
+function emit(event, task, extra = {}) {
+  sup.events.push(Object.assign({ ts: iso(), event, task: task || null }, extra));
+  if (sup.events.length > 2000) sup.events.shift();
+}
+function tlog(t, line) { t.log.push(line); if (t.log.length > 1000) t.log.shift(); }
+
+function makeTask(def) {
+  return { def, name: def.name, status: "stopped", pid: 0, restarts: 0, log: [], timer: null, restartTimer: null, startedAt: null };
+}
+function policy(t) { return String(t.def.restart_policy || "never").toLowerCase(); }
+
+function startTask(t) {
+  if (t.status === "running") return false;
+  clearTimeout(t.restartTimer); t.restartTimer = null;
+  t.status = "running"; t.pid = nextPid++; t.startedAt = iso();
+  tlog(t, `[robonux] spawned pid=${t.pid} cmd=${JSON.stringify(cmdArgs(t.def.cmd))}`);
+  emit("task_started", t.name, { pid: t.pid });
+  const k = KNOWN[t.name];
+  const every = k ? k.every : 1000;
+  t.timer = setInterval(() => tlog(t, k ? k.msg() : `${t.name} tick ${now()}`), every);
+  return true;
+}
+function stopTask(t, reason = "stopped") {
+  clearTimeout(t.restartTimer); t.restartTimer = null;
+  if (t.status !== "running") { t.status = "stopped"; return false; }
+  clearInterval(t.timer); t.timer = null;
+  tlog(t, `[robonux] SIGTERM pid=${t.pid} (${reason})`);
+  emit("task_stopped", t.name, { pid: t.pid, reason });
+  t.status = "stopped"; t.pid = 0;
+  return true;
+}
+// Simulated crash / exit -> apply restart policy like the real supervisor.
+function exitTask(t, code, why) {
+  if (t.status !== "running") return false;
+  clearInterval(t.timer); t.timer = null;
+  tlog(t, `${t.name}: ${why}`);
+  tlog(t, `[robonux] pid=${t.pid} exited with code ${code}`);
+  emit("task_exited", t.name, { pid: t.pid, code });
+  t.status = "exited"; t.pid = 0;
+  const p = policy(t), max = t.def.max_restarts || 0;
+  const want = p === "always" || (p === "on-failure" && code !== 0);
+  if (want && t.restarts < max) {
+    t.restarts++;
+    t.status = "restarting";
+    const delay = t.def.restart_delay_ms || 0;
+    emit("task_restart_scheduled", t.name, { attempt: t.restarts, max_restarts: max, delay_ms: delay });
+    t.restartTimer = setTimeout(() => { t.status = "exited"; startTask(t); emit("task_restarted", t.name, { attempt: t.restarts }); }, delay);
+  } else if (want) {
+    emit("task_restart_exhausted", t.name, { max_restarts: max });
+    tlog(t, `[robonux] restart limit reached (${max}); giving up`);
+  }
+  return true;
+}
+
+function loadTasks(cfg) {
+  sup.tasks = new Map(cfg.tasks.map((d) => [d.name, makeTask(d)]));
+}
+
+// ---------------------------------------------------------------------------
+// Terminal
+// ---------------------------------------------------------------------------
+const out = document.getElementById("out"), input = document.getElementById("cmd"), term = document.getElementById("term");
+const esc = (s) => s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+function print(text = "", cls = "") {
+  const d = document.createElement("div");
+  if (cls) d.className = cls;
+  d.textContent = text;
+  out.appendChild(d);
+  term.scrollTop = term.scrollHeight;
+}
+const history = []; let hIdx = 0;
+
+function statusLines(list) {
+  return list.map((t) => `${t.name}\t${t.status === "restarting" ? "exited" : t.status}\tpid=${t.pid}\tlog=.robonux/logs/${t.name}.log`);
+}
+
+const HELP = `RoboNux playground — 使えるコマンド:
+
+  robonux init                     .robonux/ と config.yaml を作成
+  robonux start [-d] config.yaml   監督プロセスとタスクを起動
+  robonux status [--json]          タスク状態
+  robonux task list
+  robonux task start|stop|restart <name> | --all
+  robonux logs <task> [-n N]       タスクログ (tail)
+  robonux events [-n N] [--task T] [--event E]
+  robonux validate [--strict] config.yaml
+  robonux reload [--start-new]     config.yaml を読み直す
+  robonux stop                     監督プロセス停止
+  robonux version
+
+  遊び用 (シミュレータ専用):
+  fault <task> [code]              タスクをクラッシュさせる (restart_policy を観察)
+  goal <x> <y>                     ゴール設定 (arena クリックでも可)
+  cat config.yaml / ls / clear / help / tour
+
+  "robonux" は省略可 (例: status, logs lidar -n 5)`;
+
+function needSup() { if (!sup.running) throw new Error("supervisor is not running (try: robonux start -d config.yaml)"); }
+function getTask(name) {
+  const t = sup.tasks.get(name);
+  if (!t) throw new Error(`unknown task: ${name}`);
+  return t;
+}
+function readCfgFile(path) {
+  const p = (path || "").replace(/^\.\//, "");
+  if (!(p in fs.files)) throw new Error(`read config ${path}: No such file or directory (os error 2)`);
+  return fs.files[p];
+}
+function flag(args, ...names) { const i = args.findIndex((a) => names.includes(a)); if (i >= 0) { args.splice(i, 1); return true; } return false; }
+function opt(args, ...names) {
+  const i = args.findIndex((a) => names.includes(a));
+  if (i < 0) return undefined;
+  const v = args[i + 1]; args.splice(i, 2);
+  if (v === undefined) throw new Error(`a value is required for '${names[names.length - 1]}'`);
+  return v;
+}
+
+const robonux = {
+  init() {
+    fs.initialized = true;
+    if ("config.yaml" in fs.files) return print("ok: .robonux/ created; config.yaml already exists", "ok");
+    fs.files["config.yaml"] = DEFAULT_CONFIG; syncCfgEditor();
+    print("ok: wrote /home/robo/ws/config.yaml", "ok");
+  },
+  start(args) {
+    const daemon = flag(args, "-d", "--daemon");
+    const path = args[0];
+    if (!path) throw new Error("the following required arguments were not provided:\n  <CONFIG>");
+    if (sup.running) throw new Error("supervisor already running");
+    const cfg = parseConfig(readCfgFile(path));
+    validateConfig(cfg);
+    fs.initialized = true;
+    loadTasks(cfg);
+    sup.running = true; sup.pid = nextPid++; sup.startedAt = iso(); sup.configPath = path.replace(/^\.\//, "");
+    emit("supervisor_started", null, { pid: sup.pid, config: sup.configPath });
+    for (const t of sup.tasks.values()) startTask(t);
+    if (daemon) print("ok: started daemon supervisor", "ok");
+    print(daemon ? "ok: started tasks; supervisor running (daemon)." : "ok: started tasks; supervisor running (Ctrl-C to stop).", "ok");
+    if (!daemon) print("(playground: フォアグラウンドでも端末は使えます)", "dim");
+  },
+  stop() {
+    needSup();
+    for (const t of sup.tasks.values()) stopTask(t, "supervisor shutdown");
+    emit("supervisor_stopped", null, { pid: sup.pid });
+    sup.running = false; sup.pid = 0;
+    print("ok: stopped", "ok");
+  },
+  status(args) {
+    const json = flag(args, "--json");
+    const list = [...sup.tasks.values()];
+    if (!list.length) return print(json ? "[]" : "(no tasks found)");
+    if (json) return print(JSON.stringify(list.map((t) => ({ name: t.name, status: t.status === "restarting" ? "exited" : t.status, pid: t.pid || null, log_path: `.robonux/logs/${t.name}.log` })), null, 2));
+    statusLines(list).forEach((l) => print(l));
+  },
+  task(args) {
+    const action = args.shift();
+    needSup();
+    if (action === "list") return statusLines([...sup.tasks.values()]).forEach((l) => print(l));
+    if (!["start", "stop", "restart"].includes(action)) throw new Error("usage: robonux task <list|start|stop|restart> [name] [--all]");
+    const all = flag(args, "--all");
+    const name = args[0];
+    if (!all && !name) throw new Error("task name is required (or use --all)");
+    const targets = all ? [...sup.tasks.values()] : [getTask(name)];
+    const done = [];
+    for (const t of targets) {
+      if (action === "stop") { if (stopTask(t)) done.push(t.name); }
+      else if (action === "start") { t.restarts = 0; if (startTask(t)) done.push(t.name); }
+      else { stopTask(t, "restart"); t.restarts = 0; startTask(t); done.push(t.name); }
+    }
+    const past = { start: "started", stop: "stopped", restart: "restarted" }[action];
+    print(done.length ? `ok: ${past}: ${done.join(", ")}` : "ok: nothing to do", "ok");
+  },
+  logs(args) {
+    const n = parseInt(opt(args, "-n", "--n") ?? "200", 10);
+    const name = args[0];
+    if (!name) throw new Error("the following required arguments were not provided:\n  <TASK>");
+    const t = sup.tasks.get(name);
+    if (!t) throw new Error(`log not found: .robonux/logs/${name}.log`);
+    t.log.slice(-n).forEach((l) => print(l, l.startsWith("[robonux]") ? "dim" : ""));
+  },
+  events(args) {
+    const n = parseInt(opt(args, "-n", "--n") ?? "200", 10);
+    const task = opt(args, "--task"), ev = opt(args, "--event");
+    sup.events.filter((e) => (!task || e.task === task) && (!ev || e.event === ev)).slice(-n)
+      .forEach((e) => print(JSON.stringify(e), "dim"));
+  },
+  validate(args) {
+    const strict = flag(args, "--strict");
+    const path = args[0];
+    if (!path) throw new Error("the following required arguments were not provided:\n  <CONFIG>");
+    const cfg = parseConfig(readCfgFile(path));
+    const w = validateConfig(cfg);
+    w.forEach((x) => print(x, "warn"));
+    if (strict && w.length) throw new Error(`${w.length} warning(s) (strict)`);
+    print(`ok: ${cfg.tasks.length} task(s)`, "ok");
+  },
+  reload(args) {
+    const startNew = flag(args, "--start-new");
+    needSup();
+    const cfg = parseConfig(readCfgFile(sup.configPath));
+    validateConfig(cfg);
+    const before = new Set(sup.tasks.keys());
+    const next = new Map();
+    const added = [], removed = [], updated = [];
+    for (const d of cfg.tasks) {
+      const old = sup.tasks.get(d.name);
+      if (old) { if (JSON.stringify(old.def) !== JSON.stringify(d)) updated.push(d.name); old.def = d; next.set(d.name, old); }
+      else { const t = makeTask(d); next.set(d.name, t); added.push(d.name); if (startNew) startTask(t); }
+    }
+    for (const name of before) if (!next.has(name)) { stopTask(sup.tasks.get(name), "removed by reload"); removed.push(name); }
+    sup.tasks = next;
+    emit("config_reloaded", null, { added, removed, updated, start_new: startNew });
+    print(`ok: reloaded (added=[${added}] removed=[${removed}] updated=[${updated}]${startNew ? " started new" : ""})`, "ok");
+  },
+  restart(args) { if (sup.running) robonux.stop([]); robonux.start(args); },
+  version() { print("robonux 0.1.0 (playground build)"); },
+};
+
+function run(line) {
+  const args = (line.match(/"[^"]*"|'[^']*'|\S+/g) || []).map((a) => a.replace(/^["']|["']$/g, ""));
+  if (!args.length) return;
+  let cmd = args.shift();
+  if (cmd === "./bin/robonux" || cmd === "robonux") cmd = args.shift() || "--help";
+  switch (cmd) {
+    case "help": case "--help": case "-h": return print(HELP);
+    case "clear": out.textContent = ""; return;
+    case "ls": return print([fs.initialized ? ".robonux/" : "", ...Object.keys(fs.files)].filter(Boolean).join("  ") || "(empty)");
+    case "cat": { const f = args[0]; if (!f) throw new Error("cat: missing operand"); return print(readCfgFile(f).replace(/\n$/, "")); }
+    case "fault": {
+      needSup();
+      const t = getTask(args[0] || "");
+      const code = args[1] !== undefined ? parseInt(args[1], 10) : 1;
+      if (!exitTask(t, code, code ? "panicked: simulated fault injected" : "finished")) throw new Error(`${t.name} is not running`);
+      return print(`💥 ${t.name} exited (code ${code}); restart_policy=${policy(t)}`, "warn");
+    }
+    case "goal": {
+      const x = parseFloat(args[0]), y = parseFloat(args[1]);
+      if (isNaN(x) || isNaN(y)) throw new Error("usage: goal <x> <y>  (0..16, 0..10)");
+      setGoal(x, y); return print(`goal set to (${x}, ${y})`, "acc");
+    }
+    case "tour": return tour();
+    case "uname": return print("RoboNux rk_boot_kernel 0.1.0 x86_64 (simulated)");
+    case "dmesg": return BOOT.forEach(([l, c]) => print(l, c));
+  }
+  if (robonux[cmd]) return robonux[cmd](args);
+  throw new Error(`unknown command: ${cmd} (type 'help')`);
+}
+
+function exec(line) {
+  print("robonux@sim:~/ws$ " + line, "in");
+  if (line.trim()) { history.push(line); hIdx = history.length; }
+  try { run(line.trim()); } catch (e) { print("error: " + e.message, "err"); }
+  renderTasks();
+}
+
+input.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { const v = input.value; input.value = ""; exec(v); }
+  else if (e.key === "ArrowUp") { if (hIdx > 0) input.value = history[--hIdx]; e.preventDefault(); }
+  else if (e.key === "ArrowDown") { hIdx = Math.min(history.length, hIdx + 1); input.value = history[hIdx] || ""; e.preventDefault(); }
+  else if (e.key === "Tab") {
+    e.preventDefault();
+    const words = ["robonux", "init", "start", "-d", "config.yaml", "status", "task", "list", "stop", "restart", "logs", "events", "validate", "reload", "--start-new", "--all", "fault", "goal", "help", "clear", "tour", ...sup.tasks.keys()];
+    const parts = input.value.split(" "), last = parts.pop();
+    const m = words.filter((w) => w.startsWith(last));
+    if (m.length === 1) { parts.push(m[0]); input.value = parts.join(" ") + " "; }
+    else if (m.length > 1) print(m.join("  "), "dim");
+  }
+  else if (e.key === "l" && e.ctrlKey) { e.preventDefault(); out.textContent = ""; }
+});
+term.addEventListener("click", () => { if (!getSelection().toString()) input.focus(); });
+
+document.getElementById("quick").onclick = () => { if (!("config.yaml" in fs.files)) exec("robonux init"); if (!sup.running) exec("robonux start -d config.yaml"); exec("robonux status"); };
+document.getElementById("tour-btn").onclick = () => { if (!input.disabled) exec("tour"); };
+document.querySelector('[data-q="help"]').onclick = () => exec("help");
+
+// Guided demo
+async function tour() {
+  const steps = ["robonux init", "robonux start -d config.yaml", "robonux status", "goal 13 7", "fault localization", "robonux events -n 4", "robonux task stop lidar", "robonux task start lidar", "robonux logs lidar -n 3"];
+  input.disabled = true;
+  for (const s of steps) {
+    await sleep(1400);
+    if (s.startsWith("robonux start") && sup.running) continue;
+    exec(s);
+  }
+  input.disabled = false; input.focus();
+  print("\n— tour 終了。lidar を止めると障害物回避ができず、motor を止めるとロボットが止まります。", "mag");
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ---------------------------------------------------------------------------
+// Task panel + config editor
+// ---------------------------------------------------------------------------
+const tbody = document.getElementById("tasks"), supState = document.getElementById("sup-state");
+function renderTasks() {
+  supState.innerHTML = sup.running ? `<span class="st running"></span>supervisor pid=${sup.pid}` : `<span class="st stopped"></span>supervisor stopped`;
+  if (!sup.tasks.size) { tbody.innerHTML = `<tr><td colspan="6" style="color:var(--dim)">(no tasks) — terminal で <b>robonux init</b> → <b>robonux start -d config.yaml</b>, または <b>tour</b></td></tr>`; return; }
+  const rows = [...sup.tasks.values()].map((t) => {
+    const p = policy(t);
+    const ctl = !sup.running ? "" : t.status === "running"
+      ? `<button data-c="robonux task stop ${t.name}">stop</button> <button data-c="robonux task restart ${t.name}">restart</button> <button class="danger" data-c="fault ${t.name}">crash</button>`
+      : `<button data-c="robonux task start ${t.name}">start</button>`;
+    return `<tr><td>${esc(t.name)}</td><td><span class="st ${t.status}"></span>${t.status}</td><td>${t.pid || "-"}</td><td>${t.restarts}/${t.def.max_restarts || 0}</td><td>${esc(p)}</td><td>${ctl}</td></tr>`;
+  });
+  const html = rows.join("");
+  if (tbody.innerHTML !== html) tbody.innerHTML = html;
+}
+tbody.addEventListener("click", (e) => { const c = e.target.dataset && e.target.dataset.c; if (c) exec(c); });
+
+const cfgEl = document.getElementById("cfg");
+function syncCfgEditor() { cfgEl.value = fs.files["config.yaml"] ?? "# robonux init で config.yaml が作られます\n"; }
+document.getElementById("save-cfg").onclick = () => { fs.files["config.yaml"] = cfgEl.value; exec("robonux validate config.yaml"); };
+document.getElementById("reload-cfg").onclick = () => { fs.files["config.yaml"] = cfgEl.value; exec("robonux reload --start-new"); };
+const tabT = document.getElementById("tab-tasks"), tabC = document.getElementById("tab-cfg");
+tabT.onclick = () => { tabT.classList.add("on"); tabC.classList.remove("on"); taskpane.style.display = ""; cfgpane.style.display = "none"; };
+tabC.onclick = () => { tabC.classList.add("on"); tabT.classList.remove("on"); taskpane.style.display = "none"; cfgpane.style.display = ""; syncCfgEditor(); };
+
+// ---------------------------------------------------------------------------
+// Robot arena (world: 16m x 10m)
+// ---------------------------------------------------------------------------
+const W = 16, H = 10, canvas = document.getElementById("arena"), ctx = canvas.getContext("2d"), hud = document.getElementById("hud");
+const S = canvas.width / W;
+const obstacles = [
+  { x: 4, y: 2.5, w: 1.2, h: 3.5 }, { x: 8, y: 0, w: 0.6, h: 4 }, { x: 8, y: 6.5, w: 0.6, h: 3.5 },
+  { x: 11, y: 3.5, w: 2.4, h: 1 }, { x: 2, y: 7.5, w: 3, h: 0.6 }, { x: 13, y: 7, w: 1, h: 1 },
+];
+const robot = { x: 1.5, y: 1.5, th: 0, v: 0, w: 0, r: 0.3, est: { x: 1.5, y: 1.5, th: 0 }, cov: 0.01, minRange: 0, bumps: 0, goals: 0, odo: 0, scan: [] };
+let goal = null, flash = 0, path = null, replanIn = 0;
+// occupancy grid for the planner (0.2m cells, inflated by robot radius + margin)
+const RES = 0.2, GW = Math.round(W / RES), GH = Math.round(H / RES);
+const grid = new Uint8Array(GW * GH);
+function buildGrid() { for (let j = 0; j < GH; j++) for (let i = 0; i < GW; i++) grid[j * GW + i] = inObstacle((i + 0.5) * RES, (j + 0.5) * RES, robot.r + 0.15) ? 1 : 0; }
+function astar(s, g) {
+  const cell = (p) => [Math.max(0, Math.min(GW - 1, Math.floor(p.x / RES))), Math.max(0, Math.min(GH - 1, Math.floor(p.y / RES)))];
+  const [si, sj] = cell(s), [gi, gj] = cell(g), start = sj * GW + si, end = gj * GW + gi;
+  if (grid[end]) return null;
+  const gs = new Float32Array(GW * GH).fill(Infinity), from = new Int32Array(GW * GH).fill(-1), closed = new Uint8Array(GW * GH);
+  const h = (k) => Math.hypot(k % GW - gi, Math.floor(k / GW) - gj);
+  const open = [[h(start), start]]; gs[start] = 0;
+  const N = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, 1.414], [1, -1, 1.414], [-1, 1, 1.414], [-1, -1, 1.414]];
+  while (open.length) {
+    let bi = 0; for (let i = 1; i < open.length; i++) if (open[i][0] < open[bi][0]) bi = i;
+    const [, k] = open[bi]; open[bi] = open[open.length - 1]; open.pop();
+    if (closed[k]) continue; closed[k] = 1;
+    if (k === end) break;
+    const ci = k % GW, cj = Math.floor(k / GW);
+    for (const [di, dj, c] of N) {
+      const ni = ci + di, nj = cj + dj; if (ni < 0 || nj < 0 || ni >= GW || nj >= GH) continue;
+      const nk = nj * GW + ni; if (grid[nk] && nk !== end) continue;
+      if (di && dj && (grid[cj * GW + ni] || grid[nj * GW + ci])) continue;
+      const ng = gs[k] + c; if (ng < gs[nk]) { gs[nk] = ng; from[nk] = k; open.push([ng + h(nk), nk]); }
+    }
+  }
+  if (from[end] < 0 && end !== start) return null;
+  const out = []; for (let k = end; k !== start && k >= 0; k = from[k]) out.push({ x: (k % GW + 0.5) * RES, y: (Math.floor(k / GW) + 0.5) * RES });
+  out.reverse(); out.push({ x: g.x, y: g.y });
+  return out;
+}
+const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const running = (n) => { const t = sup.tasks.get(n); return !!(sup.running && t && t.status === "running"); };
+function setGoal(x, y) {
+  path = null;
+  let best = null, bd = Infinity;   // snap to the nearest free (reachable-size) cell
+  for (let k = 0; k < GW * GH; k++) if (!grid[k]) { const cx = (k % GW + 0.5) * RES, cy = (Math.floor(k / GW) + 0.5) * RES, d = Math.hypot(cx - x, cy - y); if (d < bd) { bd = d; best = { x: cx, y: cy }; } }
+  goal = bd < RES ? { x, y } : best;
+  emit("goal_set", null, { x: +goal.x.toFixed(2), y: +goal.y.toFixed(2) });
+}
+function resetRobot() { Object.assign(robot, { x: 1.5, y: 1.5, th: 0, v: 0, w: 0, cov: 0.01 }); robot.est = { x: 1.5, y: 1.5, th: 0 }; goal = null; path = null; }
+document.getElementById("reset-btn").onclick = resetRobot;
+canvas.addEventListener("click", (e) => {
+  const r = canvas.getBoundingClientRect();
+  setGoal((e.clientX - r.left) / r.width * W, (e.clientY - r.top) / r.height * H);
+});
+
+function inObstacle(x, y, pad = 0) {
+  if (x < pad || y < pad || x > W - pad || y > H - pad) return true;
+  return obstacles.some((o) => x > o.x - pad && x < o.x + o.w + pad && y > o.y - pad && y < o.y + o.h + pad);
+}
+function ray(x, y, a, max = 6) {
+  for (let d = 0; d < max; d += 0.05) if (inObstacle(x + Math.cos(a) * d, y + Math.sin(a) * d)) return d;
+  return max;
+}
+const gauss = () => (Math.random() + Math.random() + Math.random() - 1.5) * 0.8;
+const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+
+function step(dt) {
+  // lidar
+  robot.scan = running("lidar") ? Array.from({ length: 72 }, (_, i) => { const a = robot.th + i / 72 * Math.PI * 2; return [a, ray(robot.x, robot.y, a)]; }) : [];
+  robot.minRange = robot.scan.length ? Math.min(...robot.scan.map((s) => s[1])) : 0;
+
+  // planner: A* on the static map (inflated), followed with a pure-pursuit style controller on the *estimated* pose
+  let v = 0, w = 0;
+  if (running("planner") && goal) {
+    const e = robot.est, d = dist(e, goal);
+    if (d < 0.25) {
+      robot.goals++; flash = 1; emit("goal_reached", null, { x: +goal.x.toFixed(2), y: +goal.y.toFixed(2) });
+      const pl = sup.tasks.get("planner"); if (pl) tlog(pl, `planner: goal reached (#${robot.goals})`);
+      goal = null; path = null;
+    } else {
+      if (!path || (replanIn -= dt) <= 0) { path = astar(e, goal); replanIn = 0.5; }
+      if (!path) { const pl = sup.tasks.get("planner"); if (pl && Math.random() < dt) tlog(pl, "planner: no path to goal"); }
+      else {
+        while (path.length > 1 && dist(e, path[0]) < 0.45) path.shift();
+        const tgt = path[0];
+        let ax = tgt.x - e.x, ay = tgt.y - e.y; const n = Math.hypot(ax, ay) || 1; ax /= n; ay /= n;
+        // local avoidance from lidar (only works if lidar is running)
+        for (const [a, r] of robot.scan) if (r < 0.6) { const k = (0.6 - r) / 0.6; const la = a - robot.th + e.th; ax -= Math.cos(la) * k * 0.6; ay -= Math.sin(la) * k * 0.6; }
+        const err = wrap(Math.atan2(ay, ax) - e.th);
+        w = Math.max(-3, Math.min(3, 3.5 * err));
+        v = Math.min(1.0, d + 0.2) * Math.max(0, Math.cos(err)) ** 2;
+      }
+    }
+  }
+  if (!running("motor")) { v = 0; w = 0; }
+  robot.v += (v - robot.v) * Math.min(1, dt * 6); robot.w += (w - robot.w) * Math.min(1, dt * 6);
+
+  // true motion with collision
+  const nth = robot.th + robot.w * dt;
+  const nx = robot.x + Math.cos(nth) * robot.v * dt, ny = robot.y + Math.sin(nth) * robot.v * dt;
+  robot.th = wrap(nth);
+  if (inObstacle(nx, ny, robot.r)) {
+    if (robot.v > 0.15) { robot.bumps++; emit("collision", null, { x: +robot.x.toFixed(2), y: +robot.y.toFixed(2) }); const m = sup.tasks.get("motor"); if (m) tlog(m, "motor: bumper triggered!"); }
+    robot.v = -0.1;
+  } else { robot.x = nx; robot.y = ny; }
+
+  // odometry (noisy) -> estimate; localization corrects it
+  const dv = robot.v * dt * (1 + gauss() * 0.15), dw = robot.w * dt + gauss() * 0.02 * Math.abs(robot.v) * dt * 10;
+  robot.est.th = wrap(robot.est.th + dw);
+  robot.est.x += Math.cos(robot.est.th) * dv; robot.est.y += Math.sin(robot.est.th) * dv;
+  if (running("localization") && running("lidar")) {
+    const k = Math.min(1, dt * 2.5);
+    robot.est.x += (robot.x - robot.est.x) * k; robot.est.y += (robot.y - robot.est.y) * k; robot.est.th = wrap(robot.est.th + wrap(robot.th - robot.est.th) * k);
+    robot.cov = Math.max(0.01, robot.cov * (1 - k));
+  } else robot.cov += Math.abs(robot.v) * dt * 0.05;
+}
+
+function draw() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  // grid
+  ctx.strokeStyle = "#151b24"; ctx.lineWidth = 1;
+  for (let i = 0; i <= W; i++) { ctx.beginPath(); ctx.moveTo(i * S, 0); ctx.lineTo(i * S, canvas.height); ctx.stroke(); }
+  for (let j = 0; j <= H; j++) { ctx.beginPath(); ctx.moveTo(0, j * S); ctx.lineTo(canvas.width, j * S); ctx.stroke(); }
+  ctx.fillStyle = "#30363d"; obstacles.forEach((o) => ctx.fillRect(o.x * S, o.y * S, o.w * S, o.h * S));
+  // lidar
+  if (robot.scan.length) {
+    ctx.strokeStyle = "rgba(63,185,80,.18)"; ctx.fillStyle = "#3fb950";
+    for (const [a, r] of robot.scan) {
+      const ex = (robot.x + Math.cos(a) * r) * S, ey = (robot.y + Math.sin(a) * r) * S;
+      ctx.beginPath(); ctx.moveTo(robot.x * S, robot.y * S); ctx.lineTo(ex, ey); ctx.stroke();
+      if (r < 6) ctx.fillRect(ex - 1.5, ey - 1.5, 3, 3);
+    }
+  }
+  // goal
+  if (goal) {
+    ctx.strokeStyle = "#58a6ff"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(goal.x * S, goal.y * S, 10, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(goal.x * S - 14, goal.y * S); ctx.lineTo(goal.x * S + 14, goal.y * S); ctx.moveTo(goal.x * S, goal.y * S - 14); ctx.lineTo(goal.x * S, goal.y * S + 14); ctx.stroke();
+    if (running("planner") && path) { ctx.setLineDash([4, 6]); ctx.beginPath(); ctx.moveTo(robot.est.x * S, robot.est.y * S); path.forEach((q) => ctx.lineTo(q.x * S, q.y * S)); ctx.stroke(); ctx.setLineDash([]); }
+  }
+  // estimate (ghost) + uncertainty
+  const e = robot.est;
+  ctx.strokeStyle = "rgba(188,140,255,.8)"; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.arc(e.x * S, e.y * S, Math.min(200, (robot.r + robot.cov) * S), 0, Math.PI * 2); ctx.stroke();
+  // robot
+  ctx.fillStyle = flash > 0 ? `rgba(63,185,80,${0.5 + flash / 2})` : "#d29922";
+  ctx.beginPath(); ctx.arc(robot.x * S, robot.y * S, robot.r * S, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = "#0d1117"; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.moveTo(robot.x * S, robot.y * S); ctx.lineTo((robot.x + Math.cos(robot.th) * robot.r) * S, (robot.y + Math.sin(robot.th) * robot.r) * S); ctx.stroke();
+  if (!sup.running) {
+    ctx.fillStyle = "rgba(13,17,23,.6)"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = "#8b949e"; ctx.font = "16px ui-monospace, monospace"; ctx.textAlign = "center";
+    ctx.fillText("supervisor stopped — terminal: robonux start -d config.yaml", canvas.width / 2, canvas.height / 2);
+    ctx.textAlign = "left";
+  }
+}
+
+function renderHud() {
+  const on = (n) => (running(n) ? "<b style='color:var(--ok)'>●</b>" : "<b style='color:var(--dim)'>○</b>");
+  hud.innerHTML = `${on("lidar")} lidar ${on("localization")} localization ${on("planner")} planner ${on("motor")} motor` +
+    ` &nbsp; goals <b>${robot.goals}</b> &nbsp; bumps <b>${robot.bumps}</b> &nbsp; pose err <b>${dist(robot, robot.est).toFixed(2)}m</b>`;
+}
+
+let last = performance.now(), acc = 0;
+function frame(t) {
+  const dt = Math.min(0.05, (t - last) / 1000); last = t;
+  step(dt); flash = Math.max(0, flash - dt * 1.5);
+  draw();
+  if ((acc += dt) > 0.25) { acc = 0; renderHud(); renderTasks(); }
+  requestAnimationFrame(frame);
+}
+
+// ---------------------------------------------------------------------------
+// Boot (mirrors kernel/rk_boot_kernel serial output)
+// ---------------------------------------------------------------------------
+const BOOT = [
+  ["SeaBIOS (version rel-1.16)", "dim"],
+  ["Booting from Hard Disk...", "dim"],
+  ["bootloader 0.11: entering long mode, mapping kernel...", "dim"],
+  ["RoboNux rk_boot_kernel: hello from ring 0", "acc"],
+  ["boot_info (summary): framebuffers=1", ""],
+  ["=(^.^)= next: tasks, memory, interrupts — userland RoboNux later.", "mag"],
+  ["", ""],
+  ["(playground) ここから先はブラウザ内でシミュレートした RoboNux userland です。", "dim"],
+  ["help でコマンド一覧、tour で自動デモ。まずは: robonux init → robonux start -d config.yaml", "ok"],
+];
+(async function boot() {
+  buildGrid(); renderTasks(); syncCfgEditor(); requestAnimationFrame(frame);
+  input.disabled = true;
+  for (const [l, c] of BOOT) { print(l, c); await sleep(180); }
+  input.disabled = false; input.focus();
+})();
+</script>
+</body>
+</html>
