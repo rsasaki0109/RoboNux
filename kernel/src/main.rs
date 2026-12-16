@@ -27,6 +27,8 @@ fn main() -> ExitCode {
     let mut cmd = Command::new("qemu-system-x86_64");
     cmd.arg("-serial").arg("mon:stdio");
     cmd.arg("-display").arg("none");
+    // a triple fault must end the run (and be reported), not silently reboot
+    cmd.arg("-no-reboot");
     cmd.arg("-device")
         .arg("isa-debug-exit,iobase=0xf4,iosize=0x04");
 
