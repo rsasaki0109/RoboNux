@@ -1,9 +1,13 @@
 //! RoboNux experimental kernel (x86_64).
 //! Phase A: serial hello + clean QEMU exit. Phase B: memory map dump + bump frame allocator self-test.
+//! Phase C: own page-table hierarchy, page-fault handling (demand paging, RO upgrade, guard page).
 #![no_std]
 #![no_main]
+#![feature(abi_x86_interrupt)]
 
+mod interrupts;
 mod memory;
+mod paging;
 
 use bootloader_api::{config::Mapping, entry_point, BootInfo, BootloaderConfig};
 use core::fmt::Write;
@@ -119,8 +123,127 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     );
 
     let _ = writeln!(port, "PHASE B OK");
-    let _ = writeln!(port, "=(^.^)= next: paging, interrupts — userland RoboNux later.");
-    exit_qemu(QemuExitCode::Success);
+
+    phase_c(&mut port, phys_off, alloc);
+}
+
+fn phase_c(port: &mut uart_16550::SerialPort, phys_off: u64, mut frames: memory::BumpFrameAllocator) -> ! {
+    use core::sync::atomic::Ordering::SeqCst;
+    use x86_64::structures::paging::PageTableFlags as F;
+
+    // ---- exceptions ------------------------------------------------------------------
+    interrupts::init();
+    x86_64::instructions::interrupts::int3();
+    if interrupts::BREAKPOINTS.load(SeqCst) != 1 {
+        fail(port, "breakpoint handler did not run");
+    }
+    let _ = writeln!(port, "idt: loaded; int3 handled and returned");
+
+    // ---- our own PML4 ----------------------------------------------------------------
+    let (old, new) = match paging::switch_to_own_pml4(phys_off, &mut frames) {
+        Some(x) => x,
+        None => fail(port, "no frame for PML4"),
+    };
+    let _ = writeln!(
+        port,
+        "cr3: switched from bootloader PML4 {:#x} to our PML4 {:#x}",
+        paging::phys(old).as_u64(),
+        paging::phys(new).as_u64()
+    );
+
+    let mut mapper = unsafe { paging::active_mapper(phys_off) };
+    let base = match paging::free_upper_slot(&mut mapper) {
+        Some(b) => b,
+        None => fail(port, "no free upper-half PML4 slot"),
+    };
+    *paging::PAGING.lock() = Some(paging::Paging { mapper, frames });
+
+    // RW page backed by a frame we know, and a read-only page
+    let rw_frame = {
+        let mut g = paging::PAGING.lock();
+        let p = g.as_mut().unwrap();
+        let f = match p.frames.allocate_frame() {
+            Some(f) => f,
+            None => fail(port, "out of frames"),
+        };
+        let ro = match p.frames.allocate_frame() {
+            Some(f) => f,
+            None => fail(port, "out of frames"),
+        };
+        if paging::map(p, base + paging::RW_OFF, f, F::PRESENT | F::WRITABLE).is_err()
+            || paging::map(p, base + paging::RO_OFF, ro, F::PRESENT).is_err()
+        {
+            fail(port, "mapping test pages failed");
+        }
+        f
+    };
+    paging::BASE.store(base, SeqCst);
+    let _ = writeln!(port, "test window: PML4 slot {} at {:#x} (tables allocated by our frame allocator)", (base >> 39) & 0x1ff, base);
+
+    // write through the new virtual mapping, read through the physical-memory window
+    let v = (base + paging::RW_OFF) as *mut u64;
+    let pm = (phys_off + paging::phys(rw_frame).as_u64()) as *const u64;
+    for i in 0..512 {
+        unsafe { v.add(i).write_volatile(0xC0FF_EE00_0000_0000 | i as u64) };
+    }
+    for i in 0..512 {
+        if unsafe { pm.add(i).read_volatile() } != 0xC0FF_EE00_0000_0000 | i as u64 {
+            fail(port, "virtual write not visible in the backing frame");
+        }
+    }
+    {
+        let g = paging::PAGING.lock();
+        match paging::translate(&g.as_ref().unwrap().mapper, base + paging::RW_OFF + 0x123) {
+            Some((pa, _)) if pa == paging::phys(rw_frame).as_u64() + 0x123 => {}
+            _ => fail(port, "translate() disagrees with the mapping"),
+        }
+        if paging::translate(&g.as_ref().unwrap().mapper, base + paging::GUARD_OFF).is_some() {
+            fail(port, "guard page is mapped");
+        }
+    }
+    let _ = writeln!(port, "rw page: virt {:#x} -> frame {:#x}, 4 KiB written virtually and verified physically", base, paging::phys(rw_frame).as_u64());
+
+    let local = 0u64;
+    let _ = writeln!(port, "page walk:");
+    paging::walk(port, phys_off, "kernel code", kernel_main as *const () as u64);
+    paging::walk(port, phys_off, "kernel stack", &local as *const u64 as u64);
+    paging::walk(port, phys_off, "phys window", phys_off + paging::phys(rw_frame).as_u64());
+    paging::walk(port, phys_off, "test rw page", base + paging::RW_OFF);
+    paging::walk(port, phys_off, "test ro page", base + paging::RO_OFF);
+    paging::walk(port, phys_off, "guard page", base + paging::GUARD_OFF);
+
+    // ---- demand paging: first touch faults, the handler maps a frame, the access retries
+    let d = (base + paging::DEMAND_OFF) as *mut u64;
+    for pg in 0..paging::DEMAND_PAGES as usize {
+        unsafe { d.add(pg * 512).write_volatile(0xD00D_0000 + pg as u64) };
+    }
+    for pg in 0..paging::DEMAND_PAGES as usize {
+        if unsafe { d.add(pg * 512).read_volatile() } != 0xD00D_0000 + pg as u64 {
+            fail(port, "demand page lost its data");
+        }
+    }
+    if paging::DEMAND_FAULTS.load(SeqCst) != paging::DEMAND_PAGES {
+        fail(port, "expected exactly one fault per demand page");
+    }
+    let _ = writeln!(port, "demand paging: {} faults -> {} pages mapped on first touch, data verified", paging::DEMAND_FAULTS.load(SeqCst), paging::DEMAND_PAGES);
+
+    // ---- read-only page: read is fine, write faults (protection violation) and is upgraded
+    let ro = (base + paging::RO_OFF) as *mut u64;
+    let _ = unsafe { ro.read_volatile() };
+    if paging::RO_FAULT_OK.load(SeqCst) {
+        fail(port, "read of RO page faulted");
+    }
+    unsafe { ro.write_volatile(0x5AFE) };
+    if !paging::RO_FAULT_OK.load(SeqCst) || unsafe { ro.read_volatile() } != 0x5AFE {
+        fail(port, "write to RO page did not fault as a protection violation");
+    }
+    let _ = writeln!(port, "read-only page: write raised a protection-violation fault, handler made it writable, write retried");
+
+    // ---- guard page: must fault; the handler reports PHASE C OK and exits ----------------
+    let _ = writeln!(port, "touching guard page (must fault)...");
+    paging::EXPECT_GUARD.store(true, SeqCst);
+    unsafe { ((base + paging::GUARD_OFF) as *mut u64).write_volatile(1) };
+    fail(port, "guard page access did not fault");
 }
 
 #[panic_handler]

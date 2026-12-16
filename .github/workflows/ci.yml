@@ -29,3 +29,4 @@ jobs:
         run: |
           cargo run -- bios | tee serial.log
           grep -q "PHASE B OK" serial.log
+          grep -q "PHASE C OK" serial.log
