@@ -542,7 +542,7 @@ function run(line) {
       setGoal(x, y); return print(`goal set to (${x}, ${y})`, "acc");
     }
     case "tour": return tour();
-    case "uname": return print("RoboNux rk_boot_kernel 0.1.0 x86_64 (simulated)");
+    case "uname": return print("RoboNux rk_boot_kernel 0.1.0 x86_64 — phase C (paging); boot log: dmesg");
     case "dmesg": return BOOT.forEach(([l, c]) => print(l, c));
   }
   if (robonux[cmd]) return robonux[cmd](args);
@@ -930,10 +930,45 @@ function frame(t) {
 const BOOT = [
   ["SeaBIOS (version rel-1.16)", "dim"],
   ["Booting from Hard Disk...", "dim"],
-  ["bootloader 0.11: entering long mode, mapping kernel...", "dim"],
+  ["bootloader 0.11.17: entering long mode, mapping kernel...", "dim"],
   ["RoboNux rk_boot_kernel: hello from ring 0", "acc"],
   ["boot_info (summary): framebuffers=1", ""],
-  ["=(^.^)= next: tasks, memory, interrupts — userland RoboNux later.", "mag"],
+  ["memory map: 10 regions", ""],
+  ["  [ 0] 0x0000000000-0x000009fc00       639 KiB  usable", "dim"],
+  ["  [ 1] 0x000009fc00-0x00000a0000         1 KiB  bios-reserved", "dim"],
+  ["  [ 2] 0x00000f0000-0x0000100000        64 KiB  bios-reserved", "dim"],
+  ["  [ 3] 0x0000100000-0x0001000000     15360 KiB  usable", "dim"],
+  ["  [ 4] 0x0001000000-0x00010e0000       896 KiB  bootloader", "dim"],
+  ["  [ 5] 0x00010e0000-0x0001511000      4292 KiB  bootloader", "dim"],
+  ["  [ 6] 0x0001511000-0x0007fe0000    109372 KiB  usable", "dim"],
+  ["  [ 7] 0x0007fe0000-0x0008000000       128 KiB  bios-reserved", "dim"],
+  ["  [ 8] 0x00fffc0000-0x0100000000       256 KiB  bios-reserved", "dim"],
+  ["  [ 9] 0xfd00000000-0x10000000000  12582912 KiB  bios-reserved", "dim"],
+  ["summary: usable 122 MiB in 3 regions (31341 frames of 4 KiB), reserved 12588549 KiB, highest 0x10000000000", ""],
+  ["kernel image: phys 0x1000000 + 894 KiB", ""],
+  ["physical memory mapped at 0x28000000000", ""],
+  ["frame allocator: 64 frames 0x1000..=0x40000 written and verified (all usable, aligned, unique)", ""],
+  ["PHASE B OK", "ok"],
+  ["idt: loaded; int3 handled and returned", ""],
+  ["cr3: switched from bootloader PML4 0x10e0000 to our PML4 0x41000", ""],
+  ["test window: PML4 slot 256 at 0xffff800000000000 (tables allocated by our frame allocator)", ""],
+  ["rw page: virt 0xffff800000000000 -> frame 0x42000, 4 KiB written virtually and verified physically", ""],
+  ["page walk:", ""],
+  ["  kernel code    0x00000100000082f0: L4[2] -> L3[0] -> L2[0] -> L1[8] => phys 0x10072f0 (4KiB page, ro)", "dim"],
+  ["  kernel stack   0x0000018000014978: L4[3] -> L3[0] -> L2[0] -> L1[20] => phys 0x10fe978 (4KiB page, rw)", "dim"],
+  ["  phys window    0x0000028000042000: L4[5] -> L3[0] -> L2[0] => phys 0x42000 (2MiB page, rw)", "dim"],
+  ["  test rw page   0xffff800000000000: L4[256] -> L3[0] -> L2[0] -> L1[0] => phys 0x42000 (4KiB page, rw)", "dim"],
+  ["  test ro page   0xffff800000020000: L4[256] -> L3[0] -> L2[0] -> L1[32] => phys 0x43000 (4KiB page, ro)", "dim"],
+  ["  guard page     0xffff800000001000: L4[256] -> L3[0] -> L2[0] -> L1[1] -> not present", "dim"],
+  ["demand paging: 4 faults -> 4 pages mapped on first touch, data verified", ""],
+  ["read-only page: write raised a protection-violation fault, handler made it writable, write retried", ""],
+  ["touching guard page (must fault)...", ""],
+  ["guard page fault as expected: addr=0xffff800000001000 code=PageFaultErrorCode(CAUSED_BY_WRITE) rip=0x1000000a098", ""],
+  ["PHASE C OK", "ok"],
+  ["", ""],
+  ["↑ 本物のカーネル rk_boot_kernel を QEMU で起動したときのシリアル出力です（main 737d34f の CI 実行結果をそのまま収録）", "mag"],
+  ["  https://github.com/rsasaki0109/RoboNux/actions/runs/49930182416", "dim"],
+  ["  フェーズ B: メモリマップ検証 + フレームアロケータ / フェーズ C: 自前ページテーブル + ページフォルト処理", "dim"],
   ["", ""],
   ["(playground) ここから先はブラウザ内でシミュレートした RoboNux userland です。", "dim"],
   ["help でコマンド一覧、tour で自動デモ。まずは: robonux init → robonux start -d config.yaml", "ok"],
@@ -942,7 +977,7 @@ const BOOT = [
 (async function boot() {
   buildGrid(); setMode("robonux"); renderTasks(); syncCfgEditor(); requestAnimationFrame(frame);
   input.disabled = true;
-  for (const [l, c] of BOOT) { print(l, c); await sleep(180); }
+  for (const [l, c] of BOOT) { print(l, c); await sleep(c === "dim" && l.startsWith("  ") ? 25 : 70); }
   input.disabled = false; input.focus();
 })();
 </script>

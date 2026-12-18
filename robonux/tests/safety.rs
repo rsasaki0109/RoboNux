@@ -69,6 +69,15 @@ fn first_ts(ws: &Path, task: &str, word: &str) -> Option<u64> {
         .and_then(|s| s.parse().ok())
 }
 
+/// All "<WORD> <ms>" timestamps in a task log, in order.
+fn all_ts(ws: &Path, task: &str, word: &str) -> Vec<u64> {
+    log(ws, task)
+        .lines()
+        .filter(|l| l.starts_with(&format!("{word} ")))
+        .filter_map(|l| l.split_whitespace().nth(1)?.parse().ok())
+        .collect()
+}
+
 fn wait_until(timeout: Duration, ctx: &str, mut f: impl FnMut() -> bool) {
     let t0 = Instant::now();
     while t0.elapsed() < timeout {
@@ -105,16 +114,26 @@ fn hung_lidar_safe_stops_motor_then_resumes() {
     thread::sleep(Duration::from_millis(500));
 
     fs::write(ws.join("hang"), "").unwrap();
-    wait_until(Duration::from_secs(3), "motor SAFE_STOP", || log(ws, "motor").contains("SAFE_STOP"));
-    let hang = first_ts(ws, "lidar", "HANG").expect("lidar hung");
-    let stop = first_ts(ws, "motor", "SAFE_STOP").unwrap();
+    wait_until(Duration::from_secs(3), "lidar HANG", || first_ts(ws, "lidar", "HANG").is_some());
+    let hang = first_ts(ws, "lidar", "HANG").unwrap();
+    // Measure the stop caused by *this* hang. On a loaded machine the supervisor may also
+    // (correctly) have safe-stopped earlier because lidar output really paused > heartbeat_ms;
+    // report that instead of mistaking it for this hang's stop.
+    let earlier: Vec<u64> = all_ts(ws, "motor", "SAFE_STOP").into_iter().filter(|&t| t < hang).collect();
+    if !earlier.is_empty() {
+        let ev = String::from_utf8_lossy(&rn(ws, &["events", "-n", "100"]).stdout).to_string();
+        eprintln!("note: {} SAFE_STOP(s) before the injected hang (lidar output paused under load); events:\n{ev}", earlier.len());
+    }
+    let after = |word: &str, t: u64| all_ts(ws, "motor", word).into_iter().find(|&x| x >= t);
+    wait_until(Duration::from_secs(3), "motor SAFE_STOP after hang", || after("SAFE_STOP", hang).is_some());
+    let stop = after("SAFE_STOP", hang).unwrap();
     let latency = stop - hang;
     eprintln!("hang -> SAFE_STOP: {latency}ms (heartbeat_ms=300)");
     assert!(latency >= 300, "stopped before the heartbeat window: {latency}ms");
     assert!(latency < 800, "safe stop too slow: {latency}ms");
 
     // the hung driver is restarted, then the motor resumes in the same process
-    wait_until(Duration::from_secs(5), "motor RESUME", || log(ws, "motor").contains("RESUME"));
+    wait_until(Duration::from_secs(5), "motor RESUME after the stop", || after("RESUME", stop).is_some());
     let (st, pid) = status_of(ws, "motor");
     assert_eq!(st, "running");
     assert_eq!(pid, motor_pid, "safe_stop must keep the motor process alive");
